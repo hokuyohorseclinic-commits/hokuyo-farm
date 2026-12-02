@@ -486,7 +486,7 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v4.8";
+const APP_VER="v4.9";
 const APP_BUILD="2026-12-02";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
@@ -970,6 +970,7 @@ function App({user}){
   const[envPrev,setEnvPrev]=useState(null);
   const[fOwner,setFOwner]=useState("");
   const[fCat,setFCat]=useState("");
+  const[fKind,setFKind]=useState(""); // ""=全区分 / ext=預託 / self=自己 / shared=共有 / own=自己・共有
   const[sortKey,setSortKey]=useState("");
   const[sortAsc,setSortAsc]=useState(true);
   const[iY,setIY]=useState(()=>new Date().getFullYear());
@@ -1045,7 +1046,14 @@ function App({user}){
       if(va<vb)return -1*dir;if(va>vb)return 1*dir;return 0;
     });
   },[sortKey,sortAsc]);
-  const baseFiltered=useMemo(()=>horses.filter(h=>{if(fOwner&&h.owner!==fOwner)return false;if(fCat&&h.cat!==fCat)return false;return true}),[horses,fOwner,fCat]);
+  const baseFiltered=useMemo(()=>horses.filter(h=>{
+    if(fOwner&&h.owner!==fOwner)return false;
+    if(fCat&&h.cat!==fCat)return false;
+    if(fKind==="ext"&&(h.selfOwned||h.isShared))return false;
+    if(fKind==="self"&&!h.selfOwned)return false;
+    if(fKind==="shared"&&!h.isShared)return false;
+    if(fKind==="own"&&!(h.selfOwned||h.isShared))return false;
+    return true}),[horses,fOwner,fCat,fKind]);
   const filteredActive=useMemo(()=>sortFn(baseFiltered.filter(h=>!h.exit||new Date(h.exit)>=new Date())),[baseFiltered,sortFn]);
   const filteredExited=useMemo(()=>sortFn(baseFiltered.filter(h=>h.exit&&new Date(h.exit)<new Date())),[baseFiltered,sortFn]);
   const extraCount=(extras[`${iY}-${iM}`]||[]).length;
@@ -1097,13 +1105,13 @@ function App({user}){
         {/* 預託馬 統計 */}
         <h3 style={{fontSize:14,fontWeight:"bold",marginBottom:8,color:"#374151"}}>預託馬</h3>
         <div className="desk-grid5" style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:12,marginBottom:20}}>
-          {[{l:"預託頭数",v:stats.et,c:"#2563eb"},{l:"馬主数",v:stats.eo,c:"#7c3aed"},{l:"繁殖",v:stats.eb,c:"#db2777"},{l:"一才",v:stats.ey,c:"#2563eb"},{l:"当歳",v:stats.ef,c:"#059669"}].map(s=><div key={s.l} className="bg-white rounded-xl p-4" style={{border:"1px solid #e5e7eb"}}><p style={{fontSize:12,color:"#6b7280",marginBottom:4}}>{s.l}</p><p style={{fontSize:28,fontWeight:"bold",color:s.c,margin:0}}>{s.v}</p></div>)}
+          {[{l:"預託頭数",v:stats.et,c:"#2563eb",go:["ext",""]},{l:"馬主数",v:stats.eo,c:"#7c3aed"},{l:"繁殖",v:stats.eb,c:"#db2777",go:["ext","繁殖"]},{l:"一才",v:stats.ey,c:"#2563eb",go:["ext","一才"]},{l:"当歳",v:stats.ef,c:"#059669",go:["ext","当歳"]}].map(s=><div key={s.l} className={"bg-white rounded-xl p-4"+(s.go?" cursor-pointer hover:shadow-md":"")} style={{border:"1px solid #e5e7eb"}} title={s.go?"押すと該当馬の一覧を開きます":undefined} onClick={s.go?()=>{setFKind(s.go[0]);setFCat(s.go[1]);setFOwner("");setTab("horses")}:undefined}><p style={{fontSize:12,color:"#6b7280",marginBottom:4}}>{s.l}{s.go?<span style={{float:"right",color:"#9ca3af"}}>▸</span>:null}</p><p style={{fontSize:28,fontWeight:"bold",color:s.c,margin:0}}>{s.v}</p></div>)}
         </div>
         {/* 自己馬・共有馬 統計（退厩馬も含む） */}
         {(()=>{const selfAll=horses.filter(h=>h.selfOwned);const sharedAll=horses.filter(h=>h.isShared);const allOwn=[...selfAll,...sharedAll];return<>
         <h3 style={{fontSize:14,fontWeight:"bold",marginBottom:8,color:"#92400e"}}>自己馬・共有馬</h3>
         <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:12,marginBottom:24}}>
-          {[{l:"自己馬",v:selfAll.length,c:"#7c3aed"},{l:"共有馬",v:sharedAll.length,c:"#2563eb"},{l:"繁殖",v:allOwn.filter(h=>h.cat==="繁殖").length,c:"#db2777"},{l:"一才",v:allOwn.filter(h=>h.cat==="一才").length,c:"#2563eb"},{l:"当歳",v:allOwn.filter(h=>h.cat==="当歳").length,c:"#059669"}].map(s=><div key={`s${s.l}`} className="rounded-xl p-4" style={{background:"#fffbeb",border:"1px solid #fde68a"}}><p style={{fontSize:12,color:"#92400e",marginBottom:4}}>{s.l}</p><p style={{fontSize:28,fontWeight:"bold",color:s.c,margin:0}}>{s.v}</p></div>)}
+          {[{l:"自己馬",v:selfAll.length,c:"#7c3aed",go:["self",""]},{l:"共有馬",v:sharedAll.length,c:"#2563eb",go:["shared",""]},{l:"繁殖",v:allOwn.filter(h=>h.cat==="繁殖").length,c:"#db2777",go:["own","繁殖"]},{l:"一才",v:allOwn.filter(h=>h.cat==="一才").length,c:"#2563eb",go:["own","一才"]},{l:"当歳",v:allOwn.filter(h=>h.cat==="当歳").length,c:"#059669",go:["own","当歳"]}].map(s=><div key={`s${s.l}`} className="rounded-xl p-4 cursor-pointer hover:shadow-md" style={{background:"#fffbeb",border:"1px solid #fde68a"}} title="押すと該当馬の一覧を開きます" onClick={()=>{setFKind(s.go[0]);setFCat(s.go[1]);setFOwner("");setTab("horses")}}><p style={{fontSize:12,color:"#92400e",marginBottom:4}}>{s.l}<span style={{float:"right",color:"#d97706"}}>▸</span></p><p style={{fontSize:28,fontWeight:"bold",color:s.c,margin:0}}>{s.v}</p></div>)}
         </div></>})()}
         {/* 馬主別一覧（預託のみ） */}
         <div className="bg-white rounded-xl p-6" style={{border:"1px solid #e5e7eb"}}>
@@ -1231,6 +1239,8 @@ function App({user}){
           <div style={{display:"flex",gap:8}}>
             <select className="border rounded-lg px-3 py-2 text-sm" value={fOwner} onChange={e=>setFOwner(e.target.value)}><option value="">全馬主</option>{owners.map(o=><option key={o}>{o}</option>)}</select>
             <select className="border rounded-lg px-3 py-2 text-sm" value={fCat} onChange={e=>setFCat(e.target.value)}><option value="">全カテゴリ</option><option>繁殖</option><option>一才</option><option>当歳</option><option>育成</option></select>
+            <select className="border rounded-lg px-3 py-2 text-sm" value={fKind} onChange={e=>setFKind(e.target.value)}><option value="">全区分</option><option value="ext">預託馬</option><option value="self">自己馬</option><option value="shared">共有馬</option><option value="own">自己・共有</option></select>
+            {(fKind||fCat||fOwner)&&<button className="border rounded-lg px-3 py-2 text-sm" style={{color:"#6b7280"}} onClick={()=>{setFKind("");setFCat("");setFOwner("")}}>絞り込み解除</button>}
           </div>
           <button style={{background:"#2563eb",color:"#fff",padding:"8px 16px",borderRadius:8,fontSize:14,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>setModal("new")}>+ 新規登録</button>
         </div>
