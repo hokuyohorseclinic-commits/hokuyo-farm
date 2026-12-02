@@ -102,6 +102,8 @@ function weanSegs(h,y,m){
   return segs;
 }
 function horseAmt(h,y,m){return weanSegs(h,y,m).reduce((s,g)=>s+g.days*g.price,0)}
+/* 請求月の回収遅れ判定。請求は月末締め・翌月入金なので、翌月中は「入金待ち」、翌々月から「売掛」とみなす */
+function isOverdueYM(y,m){const n=new Date();return (n.getFullYear()*12+n.getMonth())-(y*12+(m-1))>=2}
 
 function Badge({cat}){
   const c=cat==="繁殖"?"badge-b":cat==="一才"?"badge-y":cat==="当歳"?"badge-f":"badge-e";
@@ -484,7 +486,7 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v4.7";
+const APP_VER="v4.8";
 const APP_BUILD="2026-12-02";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
@@ -555,7 +557,7 @@ function buildInvoices(horses,extras,paidFlags,y,m){
     const taxIncBase=items.filter(i=>i.taxIncluded).reduce((s,i)=>s+Math.floor(i.amount/1.1),0);
     const total=taxable+taxOnTaxable+taxIncTotal;
     let carry=0;
-    for(let i=1;i<=12;i++){let py=y,pm=m-i;if(pm<=0){pm+=12;py--}const pKey=`${py}-${pm}`;const pInv=calcMonthInv(eH,extras,py,pm);if(pInv[owner]&&!(paidFlags[pKey]&&paidFlags[pKey][owner]))carry+=pInv[owner]}
+    for(let i=1;i<=12;i++){let py=y,pm=m-i;if(pm<=0){pm+=12;py--}if(!isOverdueYM(py,pm))continue;const pKey=`${py}-${pm}`;const pInv=calcMonthInv(eH,extras,py,pm);if(pInv[owner]&&!(paidFlags[pKey]&&paidFlags[pKey][owner]))carry+=pInv[owner]}
     const paid=!!(paidFlags[`${y}-${m}`]&&paidFlags[`${y}-${m}`][owner]);
     return{owner,items,taxable,taxOnTaxable,taxIncTotal,taxIncBase,total,carry,paid,netBase:taxable+taxIncBase,taxTotal:taxOnTaxable+(taxIncTotal-taxIncBase)};
   });
@@ -1056,7 +1058,7 @@ function App({user}){
     // 繰越：過去12ヶ月の未入金
     return Object.entries(inv).sort(([a],[b])=>a.localeCompare(b)).map(([ow,amt])=>{
       let carry=0;
-      for(let i=1;i<=12;i++){let py=iY,pm=iM-i;if(pm<=0){pm+=12;py--}const pKey=`${py}-${pm}`;const pInv=calcMonthInv(extHorses,extras,py,pm);if(pInv[ow]&&!(paidFlags[pKey]&&paidFlags[pKey][ow]))carry+=pInv[ow]}
+      for(let i=1;i<=12;i++){let py=iY,pm=iM-i;if(pm<=0){pm+=12;py--}if(!isOverdueYM(py,pm))continue;const pKey=`${py}-${pm}`;const pInv=calcMonthInv(extHorses,extras,py,pm);if(pInv[ow]&&!(paidFlags[pKey]&&paidFlags[pKey][ow]))carry+=pInv[ow]}
       return{owner:ow,amount:amt,carry,paidFlag:!!(paidFlags[key]&&paidFlags[key][ow])};
     });
   },[extHorses,extras,iY,iM,paidFlags]);
@@ -1200,14 +1202,15 @@ function App({user}){
       {/* ===== 馬管理 ===== */}
       {tab==="horses"&&<div>
         {(()=>{
-          /* 年度基準：12月1日（決算期の始まり）から翌年扱いで繰り上げ対象にする */
-          const _n=new Date();const yNow=_n.getFullYear()+(_n.getMonth()>=11?1:0);
+          /* 馬齢は年明け（1月1日）に繰り上がる */
+          const yNow=new Date().getFullYear();
           const cy=h=>{const m=(h.name||"").match(/(20\d{2})\s*$/);if(m)return parseInt(m[1]);if(h.birthDate)return parseInt(h.birthDate.slice(0,4));return 0};
           const expect=h=>{const c=cy(h);if(!c)return null;const a=yNow-c;return a===0?"当歳":a===1?"一才":a>=2?"育成":null};
-          const stale=horses.filter(h=>{const e=expect(h);return e&&h.cat!=="繁殖"&&h.cat!==e&&(!h.exit||new Date(h.exit)>=new Date())});
+          const rank={"当歳":0,"一才":1,"育成":2};
+          const stale=horses.filter(h=>{const e=expect(h);return e&&h.cat!=="繁殖"&&(h.cat in rank)&&rank[e]>rank[h.cat]&&(!h.exit||new Date(h.exit)>=new Date())});
           if(!stale.length)return null;
           return<div style={{background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:8,padding:"12px 16px",marginBottom:16,fontSize:13,lineHeight:1.8}}>
-            <b style={{color:"#92400e"}}>年次の区分繰り上げ（{stale.length}頭）　※12月1日の年度初めを基準</b>
+            <b style={{color:"#92400e"}}>年次の区分繰り上げ（{stale.length}頭）　※馬齢は年明け（1月1日）に繰り上がります</b>
             <div style={{color:"#92400e"}}>産駒年から見て区分がずれています：{stale.slice(0,8).map(h=>`${h.name}（${h.cat}→${expect(h)}）`).join("、")}{stale.length>8?` ほか${stale.length-8}頭`:""}</div>
             <button style={{marginTop:8,background:"#b45309",color:"#fff",padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>{
               if(!confirm(`${stale.length}頭の区分を繰り上げます。\n\n`+stale.map(h=>`${h.name}: ${h.cat} → ${expect(h)}`).join("\n")+"\n\n単価は変更しません。よろしいですか？"))return;
@@ -1323,7 +1326,7 @@ function App({user}){
             <button style={{background:"#f59e0b",color:"#fff",padding:"8px 14px",borderRadius:8,fontSize:13,fontWeight:600,border:"none",cursor:"pointer",position:"relative"}} onClick={()=>setExtraModal(true)}>+ 追加請求{extraCount>0&&<span style={{position:"absolute",top:-6,right:-6,background:"#dc2626",color:"#fff",borderRadius:"50%",width:18,height:18,fontSize:10,display:"flex",alignItems:"center",justifyContent:"center"}}>{extraCount}</span>}</button>
           </div>
           <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-            {(()=>{const now=new Date();const curY=now.getFullYear();const curM=now.getMonth()+1;const isPastMonth=iY<curY||(iY===curY&&iM<curM);if(!isPastMonth)return null;const unpaidCount=invoiceData.filter(inv=>!(paidFlags[`${iY}-${iM}`]&&paidFlags[`${iY}-${iM}`][inv.owner])).length;const unpaidTotal=invoiceData.filter(inv=>!(paidFlags[`${iY}-${iM}`]&&paidFlags[`${iY}-${iM}`][inv.owner])).reduce((s,inv)=>s+inv.total,0);return unpaidCount>0?<div style={{background:"#fef2f2",border:"1px solid #fca5a5",borderRadius:8,padding:"8px 16px"}}><span style={{fontSize:14,color:"#dc2626",fontWeight:600}}>未入金：{unpaidCount}件 ¥{fmt(unpaidTotal)}</span></div>:null})()}
+            {(()=>{const now=new Date();const curY=now.getFullYear();const curM=now.getMonth()+1;const isPastMonth=iY<curY||(iY===curY&&iM<curM);if(!isPastMonth||!isOverdueYM(iY,iM))return null;const unpaidCount=invoiceData.filter(inv=>!(paidFlags[`${iY}-${iM}`]&&paidFlags[`${iY}-${iM}`][inv.owner])).length;const unpaidTotal=invoiceData.filter(inv=>!(paidFlags[`${iY}-${iM}`]&&paidFlags[`${iY}-${iM}`][inv.owner])).reduce((s,inv)=>s+inv.total,0);return unpaidCount>0?<div style={{background:"#fef2f2",border:"1px solid #fca5a5",borderRadius:8,padding:"8px 16px"}}><span style={{fontSize:14,color:"#dc2626",fontWeight:600}}>未入金：{unpaidCount}件 ¥{fmt(unpaidTotal)}</span></div>:null})()}
             <div style={{background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,padding:"8px 16px"}}><span style={{fontSize:14,color:"#1e40af",fontWeight:600}}>合計売上：¥{fmt(totalRev)}</span></div>
           </div>
         </div>
@@ -1335,11 +1338,12 @@ function App({user}){
             const isPaid=!!(paidFlags[ek]&&paidFlags[ek][inv.owner]);
             const now=new Date();const curY=now.getFullYear();const curM=now.getMonth()+1;
             const isPast=iY<curY||(iY===curY&&iM<curM);
-            const borderColor=isPast?(isPaid?"1px solid #a7f3d0":"2px solid #fca5a5"):"1px solid #e5e7eb";
+            const overdue=isOverdueYM(iY,iM);
+            const borderColor=isPast?(isPaid?"1px solid #a7f3d0":(overdue?"2px solid #fca5a5":"1px solid #e5e7eb")):"1px solid #e5e7eb";
             return<div key={inv.owner} className="bg-white rounded-xl p-5" style={{border:borderColor}}>
             <div style={{display:"flex",justifyContent:"space-between"}}>
               <div style={{flex:1}}>
-                <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:12}}><span style={{fontSize:12,color:"#9ca3af",fontFamily:"monospace"}}>#{String(idx+1).padStart(3,"0")}</span><h3 style={{fontSize:16,fontWeight:"bold",margin:0}}>{inv.owner} 様</h3>{isPast?(isPaid?<span style={{background:"#d1fae5",color:"#065f46",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>入金済</span>:<span style={{background:"#fef2f2",color:"#dc2626",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>未入金（売掛）</span>):<span style={{background:"#dbeafe",color:"#1e40af",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>当月請求</span>}</div>
+                <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:12}}><span style={{fontSize:12,color:"#9ca3af",fontFamily:"monospace"}}>#{String(idx+1).padStart(3,"0")}</span><h3 style={{fontSize:16,fontWeight:"bold",margin:0}}>{inv.owner} 様</h3>{isPast?(isPaid?<span style={{background:"#d1fae5",color:"#065f46",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>入金済</span>:(overdue?<span style={{background:"#fef2f2",color:"#dc2626",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>未入金（売掛）</span>:<span style={{background:"#e0e7ff",color:"#3730a3",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>入金待ち</span>)):<span style={{background:"#dbeafe",color:"#1e40af",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>当月請求</span>}</div>
                 <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:4}}>{inv.items.map((it,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:8,fontSize:13}}><Badge cat={it.cat}/><span>{it.cont?"〃":it.name}</span>{it.sub&&<span style={{color:"#6b7280",fontSize:11}}>{it.sub}</span>}{!it.isExtra&&<span style={{color:"#9ca3af"}}>({it.days}日 x ¥{fmt(it.price)})</span>}{it.taxIncluded?<><span style={{background:"#fef3c7",color:"#92400e",padding:"1px 6px",borderRadius:4,fontSize:10,fontWeight:600}}>税込</span><span style={{fontWeight:500,marginLeft:"auto"}}>¥{fmt(it.amount)}<span style={{fontSize:10,color:"#92400e",marginLeft:2}}>（税込）</span></span></>:<span style={{fontWeight:500,marginLeft:"auto"}}>¥{fmt(it.amount)}</span>}</div>)}</div>
                 {monthAdv.length>0&&<div style={{marginTop:10,background:"#ede9fe",border:"1px solid #c4b5fd",borderRadius:8,padding:10}}>
                   <p style={{fontSize:11,fontWeight:700,color:"#5b21b6",margin:"0 0 6px"}}>立替経費（{iM}月分）</p>
@@ -1431,6 +1435,7 @@ function App({user}){
                   let bg,color,label;
                   if(paid){bg="#d1fae5";color="#065f46";label="入金済"}
                   else if(!isPastM){bg="#dbeafe";color="#1e40af";label="請求中"}
+                  else if(!isOverdueYM(c.y,c.m)){bg="#e0e7ff";color="#3730a3";label="入金待ち"}
                   else{bg="#fef2f2";color="#dc2626";label="未入金"}
                   return<td key={`${c.y}-${c.m}`} style={{padding:"6px 4px",textAlign:"center",background:c.y===iY&&c.m===iM?"#eff6ff":"transparent"}}>
                     <div style={{fontSize:12,fontWeight:600,marginBottom:2}}>¥{fmt(amt)}</div>
