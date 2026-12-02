@@ -62,10 +62,14 @@ const CAT_P={"繁殖":5000,"一才":5000,"当歳":3000};
 function horseAge(birthDate){if(!birthDate)return null;const by=new Date(birthDate).getFullYear();const now=new Date();return now.getFullYear()-by}
 function horseAgeLabel(birthDate){const a=horseAge(birthDate);if(a===null)return"";if(a===0)return"当歳";return a+"歳"}
 function dimM(y,m){return new Date(y,m,0).getDate()}
+/* "2026-11-01" をその日の0時として読む。new Date(文字列) は世界標準時として読むため、
+   日本時間では9時間ずれ、入厩した月の日数が1日少なくなっていた（v4.6で修正） */
+function pDate(s){const p=String(s||"").split(/[-/]/).map(Number);return (p.length<3||!p[0])?new Date(NaN):new Date(p[0],p[1]-1,p[2])}
 function calcD(en,ex,y,m){
-  if(!en)return 0;const d=dimM(y,m),ms=new Date(y,m-1,1),me=new Date(y,m-1,d),e=new Date(en);
-  if(e>me)return 0;if(ex){const x=new Date(ex);if(x<ms)return 0;return Math.max(0,Math.floor((Math.min(x,me)-Math.max(e,ms))/864e5)+1)}
-  return Math.max(0,Math.floor((me-Math.max(e,ms))/864e5)+1);
+  if(!en)return 0;const d=dimM(y,m),ms=new Date(y,m-1,1),me=new Date(y,m-1,d),e=pDate(en);
+  if(isNaN(e))return 0;
+  if(e>me)return 0;if(ex){const x=pDate(ex);if(isNaN(x))return 0;if(x<ms)return 0;return Math.max(0,Math.round((Math.min(x,me)-Math.max(e,ms))/864e5)+1)}
+  return Math.max(0,Math.round((me-Math.max(e,ms))/864e5)+1);
 }
 function fmt(n){return Number(n||0).toLocaleString()}
 /* 全角数字・カンマ・円記号を許容して数値化（IMEオンでも入力できるように） */
@@ -85,11 +89,11 @@ function weanSegs(h,y,m){
   if(h.weanDate&&!pre){const d=CAT_P[h.cat];if(d&&d<h.price)pre=d}
   if(!h.weanDate||!pre||pre===h.price)return[{days:total,price:h.price,sub:""}];
   let preEnd=h.weanDate;
-  if(h.exit&&new Date(h.exit)<new Date(h.weanDate))preEnd=h.exit;
+  if(h.exit&&pDate(h.exit)<pDate(h.weanDate))preEnd=h.exit;
   const pd=calcD(h.entry,preEnd,y,m);
   const post=total-pd;
   if(pd<=0||post<=0)return[{days:total,price:pd>0?pre:h.price,sub:""}];
-  const wd=new Date(h.weanDate);
+  const wd=pDate(h.weanDate);
   const cut=(wd.getFullYear()===y&&wd.getMonth()+1===m)?wd.getDate():dim;
   const startD=Math.max(1,dim-total+1);
   const segs=[];
@@ -480,8 +484,8 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v4.4";
-const APP_BUILD="2026-10-15";
+const APP_VER="v4.6";
+const APP_BUILD="2026-12-02";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
   try{
