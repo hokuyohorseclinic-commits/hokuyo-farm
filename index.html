@@ -160,7 +160,7 @@ function HorseModal({horse,owners,onSave,onClose}){
         <div></div>
       </div>}
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        <div><label className="block text-sm font-medium text-gray-700 mb-1">カテゴリ</label><select className="w-full border rounded-lg px-3 py-2 text-sm" value={f.cat} onChange={e=>up("cat",e.target.value)}><option>繁殖</option><option>一才</option><option>当歳</option></select></div>
+        <div><label className="block text-sm font-medium text-gray-700 mb-1">カテゴリ</label><select className="w-full border rounded-lg px-3 py-2 text-sm" value={f.cat} onChange={e=>up("cat",e.target.value)}><option>繁殖</option><option>一才</option><option>当歳</option><option>育成</option></select></div>
         <div><label className="block text-sm font-medium text-gray-700 mb-1">単価 (円/日)</label><input type="text" inputMode="numeric" className="w-full border rounded-lg px-3 py-2 text-sm" value={f.price} onChange={e=>{const v=e.target.value;up("price",numIn(v,f.price))}}/></div>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
@@ -484,7 +484,7 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v4.6";
+const APP_VER="v4.7";
 const APP_BUILD="2026-12-02";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
@@ -1200,18 +1200,26 @@ function App({user}){
       {/* ===== 馬管理 ===== */}
       {tab==="horses"&&<div>
         {(()=>{
-          const yNow=new Date().getFullYear();
+          /* 年度基準：12月1日（決算期の始まり）から翌年扱いで繰り上げ対象にする */
+          const _n=new Date();const yNow=_n.getFullYear()+(_n.getMonth()>=11?1:0);
           const cy=h=>{const m=(h.name||"").match(/(20\d{2})\s*$/);if(m)return parseInt(m[1]);if(h.birthDate)return parseInt(h.birthDate.slice(0,4));return 0};
           const expect=h=>{const c=cy(h);if(!c)return null;const a=yNow-c;return a===0?"当歳":a===1?"一才":a>=2?"育成":null};
           const stale=horses.filter(h=>{const e=expect(h);return e&&h.cat!=="繁殖"&&h.cat!==e&&(!h.exit||new Date(h.exit)>=new Date())});
           if(!stale.length)return null;
           return<div style={{background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:8,padding:"12px 16px",marginBottom:16,fontSize:13,lineHeight:1.8}}>
-            <b style={{color:"#92400e"}}>年次の区分繰り上げ（{stale.length}頭）</b>
+            <b style={{color:"#92400e"}}>年次の区分繰り上げ（{stale.length}頭）　※12月1日の年度初めを基準</b>
             <div style={{color:"#92400e"}}>産駒年から見て区分がずれています：{stale.slice(0,8).map(h=>`${h.name}（${h.cat}→${expect(h)}）`).join("、")}{stale.length>8?` ほか${stale.length-8}頭`:""}</div>
             <button style={{marginTop:8,background:"#b45309",color:"#fff",padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>{
               if(!confirm(`${stale.length}頭の区分を繰り上げます。\n\n`+stale.map(h=>`${h.name}: ${h.cat} → ${expect(h)}`).join("\n")+"\n\n単価は変更しません。よろしいですか？"))return;
               const ids=new Set(stale.map(h=>h.id));
-              setH(hs=>hs.map(h=>ids.has(h.id)?{...h,cat:expect(h)||h.cat}:h));
+              setH(hs=>hs.map(h=>{
+                if(!ids.has(h.id))return h;
+                const n={...h,cat:expect(h)||h.cat};
+                /* 離乳の単価分けが「区分の標準単価」頼みの馬は、先に明示値へ固定しておく。
+                   こうしないと区分変更で過去の請求額が変わってしまう */
+                if(h.weanDate&&!Number(h.preWeanPrice||0)){const dp=CAT_P[h.cat];if(dp&&dp<h.price)n.preWeanPrice=dp;}
+                return n;
+              }));
             }}>まとめて繰り上げる</button>
             <div style={{fontSize:11,color:"#92400e",marginTop:6}}>単価は変わりません。必要なら繰り上げ後に馬管理から個別に変更してください。</div>
           </div>;
@@ -1219,7 +1227,7 @@ function App({user}){
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16,flexWrap:"wrap",gap:8}}>
           <div style={{display:"flex",gap:8}}>
             <select className="border rounded-lg px-3 py-2 text-sm" value={fOwner} onChange={e=>setFOwner(e.target.value)}><option value="">全馬主</option>{owners.map(o=><option key={o}>{o}</option>)}</select>
-            <select className="border rounded-lg px-3 py-2 text-sm" value={fCat} onChange={e=>setFCat(e.target.value)}><option value="">全カテゴリ</option><option>繁殖</option><option>一才</option><option>当歳</option></select>
+            <select className="border rounded-lg px-3 py-2 text-sm" value={fCat} onChange={e=>setFCat(e.target.value)}><option value="">全カテゴリ</option><option>繁殖</option><option>一才</option><option>当歳</option><option>育成</option></select>
           </div>
           <button style={{background:"#2563eb",color:"#fff",padding:"8px 16px",borderRadius:8,fontSize:14,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>setModal("new")}>+ 新規登録</button>
         </div>
@@ -1519,7 +1527,7 @@ function App({user}){
           <h3 style={{fontSize:14,fontWeight:"bold",marginBottom:8}}>自己馬・共有馬 損益</h3>
           {(()=>{
             const getYr=h=>h.birthDate?new Date(h.birthDate).getFullYear():0;
-            const cats=["繁殖","一才","当歳"];
+            const cats=["繁殖","一才","当歳","育成"];
             const years=[...new Set(allOwnH.map(getYr))].sort((a,b)=>b-a);
             const groups=[];
             cats.forEach(cat=>{const ch=allOwnH.filter(h=>h.cat===cat);if(ch.length===0)return;const yrs=[...new Set(ch.map(getYr))].sort((a,b)=>b-a);yrs.forEach(yr=>{const g=ch.filter(h=>getYr(h)===yr);if(g.length>0)groups.push({cat,yr,horses:g})})});
