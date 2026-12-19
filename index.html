@@ -154,13 +154,12 @@ function HorseModal({horse,owners,onSave,onClose}){
       <div><label className="block text-sm font-medium text-gray-700 mb-1">馬名</label><input className="w-full border rounded-lg px-3 py-2 text-sm" value={f.name} onChange={e=>up("name",e.target.value)}/></div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <div><label className="block text-sm font-medium text-gray-700 mb-1">父馬名</label><input className="w-full border rounded-lg px-3 py-2 text-sm" value={f.sire||""} placeholder="父馬名を入力" onChange={e=>up("sire",e.target.value)}/></div>
-        {f.selfOwned?<div><label className="block text-sm font-medium text-gray-700 mb-1">母馬名</label><input className="w-full border rounded-lg px-3 py-2 text-sm" value={f.mother||""} placeholder="母馬名を入力" onChange={e=>up("mother",e.target.value)}/></div>
-        :<div><label className="block text-sm font-medium text-gray-700 mb-1">生年月日</label><input type="date" className="w-full border rounded-lg px-3 py-2 text-sm" value={f.birthDate||""} onChange={e=>up("birthDate",e.target.value)}/></div>}
+        <div><label className="block text-sm font-medium text-gray-700 mb-1">母馬名</label><input className="w-full border rounded-lg px-3 py-2 text-sm" value={f.mother||""} placeholder="母馬名を入力" onChange={e=>up("mother",e.target.value)}/></div>
       </div>
-      {f.selfOwned&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <div><label className="block text-sm font-medium text-gray-700 mb-1">生年月日</label><input type="date" className="w-full border rounded-lg px-3 py-2 text-sm" value={f.birthDate||""} onChange={e=>up("birthDate",e.target.value)}/></div>
-        <div></div>
-      </div>}
+        {f.cat==="繁殖"?<div><label className="block text-sm font-medium text-gray-700 mb-1">種付種牡馬（今期）</label><input className="w-full border rounded-lg px-3 py-2 text-sm" value={f.cover||""} placeholder="受胎中の種牡馬" onChange={e=>up("cover",e.target.value)}/></div>:<div></div>}
+      </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <div><label className="block text-sm font-medium text-gray-700 mb-1">カテゴリ</label><select className="w-full border rounded-lg px-3 py-2 text-sm" value={f.cat} onChange={e=>up("cat",e.target.value)}><option>繁殖</option><option>一才</option><option>当歳</option><option>育成</option></select></div>
         <div><label className="block text-sm font-medium text-gray-700 mb-1">単価 (円/日)</label><input type="text" inputMode="numeric" className="w-full border rounded-lg px-3 py-2 text-sm" value={f.price} onChange={e=>{const v=e.target.value;up("price",numIn(v,f.price))}}/></div>
@@ -486,8 +485,8 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v4.9";
-const APP_BUILD="2026-12-02";
+const APP_VER="v5.0";
+const APP_BUILD="2026-12-19";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
   try{
@@ -965,6 +964,7 @@ function App({user}){
   });
   const[tab,setTab]=useState("dashboard");
   const[modal,setModal]=useState(null);
+  const[bulkOpen,setBulkOpen]=useState(false);const[bulkText,setBulkText]=useState("");
   const[extraModal,setExtraModal]=useState(false);
   const[invPrev,setInvPrev]=useState(null);
   const[envPrev,setEnvPrev]=useState(null);
@@ -1242,8 +1242,45 @@ function App({user}){
             <select className="border rounded-lg px-3 py-2 text-sm" value={fKind} onChange={e=>setFKind(e.target.value)}><option value="">全区分</option><option value="ext">預託馬</option><option value="self">自己馬</option><option value="shared">共有馬</option><option value="own">自己・共有</option></select>
             {(fKind||fCat||fOwner)&&<button className="border rounded-lg px-3 py-2 text-sm" style={{color:"#6b7280"}} onClick={()=>{setFKind("");setFCat("");setFOwner("")}}>絞り込み解除</button>}
           </div>
-          <button style={{background:"#2563eb",color:"#fff",padding:"8px 16px",borderRadius:8,fontSize:14,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>setModal("new")}>+ 新規登録</button>
+          <div style={{display:"flex",gap:8}}>
+            <button style={{background:"#fff",color:"#374151",padding:"8px 14px",borderRadius:8,fontSize:13,fontWeight:600,border:"1px solid #d1d5db",cursor:"pointer"}} onClick={()=>setBulkOpen(v=>!v)}>血統情報の一括取り込み</button>
+            <button style={{background:"#2563eb",color:"#fff",padding:"8px 16px",borderRadius:8,fontSize:14,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>setModal("new")}>+ 新規登録</button>
+          </div>
         </div>
+        {bulkOpen&&<div style={{background:"#f8fafc",border:"1px solid #cbd5e1",borderRadius:10,padding:16,marginBottom:16}}>
+          <div style={{fontSize:13,fontWeight:700,marginBottom:6}}>血統情報の一括取り込み</div>
+          <div style={{fontSize:12,color:"#475569",lineHeight:1.7,marginBottom:8}}>
+            1行に1頭、<b>馬名 → 生年月日 → 父 → 母 → 種付種牡馬</b> の順でタブ区切り（スプレッドシートからのコピー貼り付けOK、カンマ区切りも可）。<br/>
+            馬名で照合し、<b>空欄の項目は変更しません</b>。既存の値は貼り付けた値で上書きされます。他の項目（単価・入厩日など）には触りません。
+          </div>
+          <textarea value={bulkText} onChange={e=>setBulkText(e.target.value)} placeholder={"例：\nエアヴェイユ\t2015/4/13\t\t\tパイロ\nニネンビークミ2026\t2026/2/24\tカフェファラオ\tニネンビークミ"} style={{width:"100%",minHeight:140,border:"1px solid #cbd5e1",borderRadius:8,padding:10,fontSize:12,fontFamily:"monospace",boxSizing:"border-box"}}/>
+          <div style={{display:"flex",gap:8,marginTop:8,justifyContent:"flex-end"}}>
+            <button style={{fontSize:13,color:"#6b7280",background:"none",border:"none",cursor:"pointer"}} onClick={()=>{setBulkOpen(false);setBulkText("")}}>閉じる</button>
+            <button style={{background:"#0f2f5e",color:"#fff",padding:"8px 18px",borderRadius:8,fontSize:13,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>{
+              const nrm=s=>(s||"").replace(/[\s　]/g,"").replace(/Ⅱ/g,"II").replace(/ヴ/g,"ブ");
+              const toISO=s=>{s=(s||"").trim();if(!s)return"";const m=s.match(/^(\d{4})[\/\-年.](\d{1,2})[\/\-月.](\d{1,2})日?$/);if(!m)return null;return m[1]+"-"+String(m[2]).padStart(2,"0")+"-"+String(m[3]).padStart(2,"0")};
+              const lines=bulkText.split(/\n/).map(l=>l.replace(/\r/g,"")).filter(l=>l.trim());
+              const ok=[],ng=[],bad=[];const updates={};
+              lines.forEach(l=>{
+                const c=l.split(/\t|,/).map(x=>x.trim());
+                if(!c[0]||nrm(c[0])==="馬名")return;
+                const hit=horses.find(h=>nrm(h.name)===nrm(c[0]));
+                if(!hit){ng.push(c[0]);return;}
+                const u={};
+                if(c[1]){const d=toISO(c[1]);if(d===null){bad.push(hit.name+"（日付: "+c[1]+"）")}else u.birthDate=d;}
+                if(c[2])u.sire=c[2];
+                if(c[3])u.mother=c[3];
+                if(c[4])u.cover=c[4];
+                updates[hit.id]={...(updates[hit.id]||{}),...u};ok.push(hit.name);
+              });
+              if(!ok.length){alert("照合できた馬がいません。"+(ng.length?"\n未照合: "+ng.join("、"):""));return;}
+              if(!confirm(ok.length+"頭の血統情報を更新します。\n\n"+ok.join("、")+(ng.length?"\n\n【未照合 "+ng.length+"件】\n"+ng.join("、"):"")+(bad.length?"\n\n【日付を読めず飛ばした項目】\n"+bad.join("、"):"")+"\n\nよろしいですか？"))return;
+              setH(hs=>hs.map(h=>updates[h.id]?{...h,...updates[h.id]}:h));
+              setBulkText("");setBulkOpen(false);
+              alert(ok.length+"頭に反映しました。"+(ng.length?"\n未照合: "+ng.join("、"):""));
+            }}>取り込む</button>
+          </div>
+        </div>}
         {/* 在厩馬を3区分で表示 */}
         {(()=>{
           const extActive=filteredActive.filter(h=>!h.selfOwned&&!h.isShared);
@@ -1251,7 +1288,7 @@ function App({user}){
           const sharedActive=filteredActive.filter(h=>h.isShared);
           const sortHeader=(cols)=><tr>{cols.map(([h,k])=><th key={h+k} style={{padding:"10px 12px",fontSize:11,fontWeight:600,color:sortKey===k?"#2563eb":"#6b7280",textAlign:h==="単価"||h===""?"right":h==="カテゴリ"||h==="入厩日"||h==="生年月日"?"center":"left",whiteSpace:"nowrap",cursor:k?"pointer":"default",userSelect:"none"}} onClick={()=>{if(!k)return;if(sortKey===k){setSortAsc(!sortAsc)}else{setSortKey(k);setSortAsc(true)}}}>{h}{sortKey===k&&<span style={{marginLeft:2}}>{sortAsc?"▲":"▼"}</span>}</th>)}</tr>;
           const horseRow=(h)=>{const age=horseAgeLabel(h.birthDate);return<tr key={h.id} style={{borderBottom:"1px solid #f3f4f6"}}>
-            <td style={{padding:"10px 12px",fontSize:13,fontWeight:500}}>{h.selfOwned||h.isShared?"北洋牧場":h.owner}</td><td style={{padding:"10px 12px",fontSize:13}}>{h.name}{age&&<span style={{fontSize:10,color:"#6b7280",marginLeft:4}}>({age})</span>}</td><td style={{padding:"10px 12px",fontSize:12,color:"#6b7280"}}>{h.sire||"—"}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center",color:"#6b7280"}}>{h.birthDate||"—"}</td><td style={{padding:"10px 12px",textAlign:"center"}}><Badge cat={h.cat}/></td><td style={{padding:"10px 12px",fontSize:13,textAlign:"right"}}>¥{fmt(h.price)}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center"}}>{h.entry}{h.weanDate&&<div style={{fontSize:10,color:"#059669"}}>離乳:{h.weanDate}{h.preWeanPrice>0&&`（前¥${fmt(h.preWeanPrice)}）`}</div>}</td>
+            <td style={{padding:"10px 12px",fontSize:13,fontWeight:500}}>{h.selfOwned||h.isShared?"北洋牧場":h.owner}</td><td style={{padding:"10px 12px",fontSize:13}}>{h.name}{age&&<span style={{fontSize:10,color:"#6b7280",marginLeft:4}}>({age})</span>}</td><td style={{padding:"10px 12px",fontSize:12,color:"#6b7280"}}>{h.sire||"—"}{h.cat==="繁殖"&&h.cover&&<div style={{fontSize:10,color:"#7c3aed"}}>種付:{h.cover}</div>}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center",color:"#6b7280"}}>{h.birthDate||"—"}</td><td style={{padding:"10px 12px",textAlign:"center"}}><Badge cat={h.cat}/></td><td style={{padding:"10px 12px",fontSize:13,textAlign:"right"}}>¥{fmt(h.price)}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center"}}>{h.entry}{h.weanDate&&<div style={{fontSize:10,color:"#059669"}}>離乳:{h.weanDate}{h.preWeanPrice>0&&`（前¥${fmt(h.preWeanPrice)}）`}</div>}</td>
             <td style={{padding:"10px 12px",textAlign:"right"}}><button style={{fontSize:12,color:"#2563eb",background:"none",border:"none",cursor:"pointer",marginRight:8}} onClick={()=>setModal(h)}>編集</button>{delC===h.id?<span style={{fontSize:12}}><button style={{color:"#dc2626",fontWeight:"bold",background:"none",border:"none",cursor:"pointer",marginRight:4}} onClick={()=>del(h.id)}>確認</button><button style={{color:"#6b7280",background:"none",border:"none",cursor:"pointer"}} onClick={()=>setDelC(null)}>取消</button></span>:<button style={{fontSize:12,color:"#ef4444",background:"none",border:"none",cursor:"pointer"}} onClick={()=>setDelC(h.id)}>削除</button>}</td>
           </tr>};
           const cols=[["馬主","owner"],["馬名","name"],["父馬","sire"],["生年月日","birthDate"],["カテゴリ","cat"],["単価","price"],["入厩日","entry"],["",""]];
@@ -1277,7 +1314,7 @@ function App({user}){
           <div className="rounded-xl" style={{border:"2px solid #93c5fd",background:"#eff6ff",overflow:"auto",marginBottom:20}}>
             <table className="w-full"><thead style={{background:"#dbeafe",borderBottom:"1px solid #93c5fd"}}>{sortHeader(cols)}</thead>
             <tbody>{sharedActive.map(h=><tr key={h.id} style={{borderBottom:"1px solid #93c5fd"}}>
-              <td style={{padding:"10px 12px",fontSize:13,fontWeight:500}}>北洋牧場{h.coOwner&&<span style={{fontSize:10,color:"#1e40af",marginLeft:4}}>/{h.coOwner}</span>}</td><td style={{padding:"10px 12px",fontSize:13}}>{h.name}<span style={{fontSize:10,color:"#1e40af",marginLeft:4}}>{h.shareRatio||50}:{100-(h.shareRatio||50)}</span></td><td style={{padding:"10px 12px",fontSize:12,color:"#6b7280"}}>{h.sire||"—"}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center",color:"#6b7280"}}>{h.birthDate||"—"}</td><td style={{padding:"10px 12px",textAlign:"center"}}><Badge cat={h.cat}/></td><td style={{padding:"10px 12px",fontSize:13,textAlign:"right"}}>¥{fmt(h.price)}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center"}}>{h.entry}</td>
+              <td style={{padding:"10px 12px",fontSize:13,fontWeight:500}}>北洋牧場{h.coOwner&&<span style={{fontSize:10,color:"#1e40af",marginLeft:4}}>/{h.coOwner}</span>}</td><td style={{padding:"10px 12px",fontSize:13}}>{h.name}<span style={{fontSize:10,color:"#1e40af",marginLeft:4}}>{h.shareRatio||50}:{100-(h.shareRatio||50)}</span></td><td style={{padding:"10px 12px",fontSize:12,color:"#6b7280"}}>{h.sire||"—"}{h.cat==="繁殖"&&h.cover&&<div style={{fontSize:10,color:"#7c3aed"}}>種付:{h.cover}</div>}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center",color:"#6b7280"}}>{h.birthDate||"—"}</td><td style={{padding:"10px 12px",textAlign:"center"}}><Badge cat={h.cat}/></td><td style={{padding:"10px 12px",fontSize:13,textAlign:"right"}}>¥{fmt(h.price)}</td><td style={{padding:"10px 12px",fontSize:12,textAlign:"center"}}>{h.entry}</td>
               <td style={{padding:"10px 12px",textAlign:"right"}}><button style={{fontSize:12,color:"#2563eb",background:"none",border:"none",cursor:"pointer",marginRight:8}} onClick={()=>setModal(h)}>編集</button>{delC===h.id?<span style={{fontSize:12}}><button style={{color:"#dc2626",fontWeight:"bold",background:"none",border:"none",cursor:"pointer",marginRight:4}} onClick={()=>del(h.id)}>確認</button><button style={{color:"#6b7280",background:"none",border:"none",cursor:"pointer"}} onClick={()=>setDelC(null)}>取消</button></span>:<button style={{fontSize:12,color:"#ef4444",background:"none",border:"none",cursor:"pointer"}} onClick={()=>setDelC(h.id)}>削除</button>}</td>
             </tr>)}</tbody></table>
             {sharedActive.length===0&&<div style={{textAlign:"center",padding:"24px 0",color:"#1e40af",fontSize:13}}>共有馬がありません</div>}
