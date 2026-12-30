@@ -104,6 +104,25 @@ function weanSegs(h,y,m){
 function horseAmt(h,y,m){return weanSegs(h,y,m).reduce((s,g)=>s+g.days*g.price,0)}
 /* 請求月の回収遅れ判定。請求は月末締め・翌月入金なので、翌月中は「入金待ち」、翌々月から「売掛」とみなす */
 function isOverdueYM(y,m){const n=new Date();return (n.getFullYear()*12+n.getMonth())-(y*12+(m-1))>=2}
+/* 請求月からの経過月数。0＝当月(未締め/未請求)、1＝前月(請求済・入金待ち)、2以上＝売掛 */
+function monthAge(y,m){const n=new Date();return (n.getFullYear()*12+n.getMonth())-(y*12+(m-1))}
+/* 入金情報。旧データ(true)は日付不明の入金済として扱う */
+function paidOf(paidFlags,y,m,owner){
+  const v=paidFlags[`${y}-${m}`]&&paidFlags[`${y}-${m}`][owner];
+  if(!v)return{paid:false,date:""};
+  if(v===true)return{paid:true,date:""};
+  if(typeof v==="string")return{paid:true,date:v};
+  return{paid:!!v.paid,date:v.date||""};
+}
+/* 請求月の状態ラベル */
+function arStage(paidFlags,y,m,owner){
+  const p=paidOf(paidFlags,y,m,owner);
+  if(p.paid)return{key:"paid",label:"入金済",bg:"#d1fae5",color:"#065f46",date:p.date};
+  const age=monthAge(y,m);
+  if(age<=0)return{key:"draft",label:"未請求",bg:"#f3f4f6",color:"#6b7280",date:""};
+  if(age===1)return{key:"wait",label:"入金待ち",bg:"#e0e7ff",color:"#3730a3",date:""};
+  return{key:"overdue",label:"未入金（売掛）",bg:"#fef2f2",color:"#dc2626",date:""};
+}
 
 function Badge({cat}){
   const c=cat==="繁殖"?"badge-b":cat==="一才"?"badge-y":cat==="当歳"?"badge-f":"badge-e";
@@ -485,8 +504,8 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v5.0";
-const APP_BUILD="2026-12-19";
+const APP_VER="v5.1";
+const APP_BUILD="2026-12-31";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
   try{
@@ -965,6 +984,7 @@ function App({user}){
   const[tab,setTab]=useState("dashboard");
   const[modal,setModal]=useState(null);
   const[bulkOpen,setBulkOpen]=useState(false);const[bulkText,setBulkText]=useState("");
+  const[arBulkDate,setArBulkDate]=useState(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`});
   const[extraModal,setExtraModal]=useState(false);
   const[invPrev,setInvPrev]=useState(null);
   const[envPrev,setEnvPrev]=useState(null);
@@ -1063,13 +1083,31 @@ function App({user}){
   const arData=useMemo(()=>{
     const inv=calcMonthInv(extHorses,extras,iY,iM);
     const key=`${iY}-${iM}`;
-    // 繰越：過去12ヶ月の未入金
-    return Object.entries(inv).sort(([a],[b])=>a.localeCompare(b)).map(([ow,amt])=>{
-      let carry=0;
-      for(let i=1;i<=12;i++){let py=iY,pm=iM-i;if(pm<=0){pm+=12;py--}if(!isOverdueYM(py,pm))continue;const pKey=`${py}-${pm}`;const pInv=calcMonthInv(extHorses,extras,py,pm);if(pInv[ow]&&!(paidFlags[pKey]&&paidFlags[pKey][ow]))carry+=pInv[ow]}
-      return{owner:ow,amount:amt,carry,paidFlag:!!(paidFlags[key]&&paidFlags[key][ow])};
+    // 繰越：過去12ヶ月の未入金（猶予期間中の前月分も含めて全額を表示する）
+    const owners=[...new Set([...Object.keys(inv),...(()=>{const s=[];for(let i=1;i<=12;i++){let py=iY,pm=iM-i;if(pm<=0){pm+=12;py--}const pInv=calcMonthInv(extHorses,extras,py,pm);Object.keys(pInv).forEach(o=>{if(!paidOf(paidFlags,py,pm,o).paid&&monthAge(py,pm)>=1)s.push(o)})}return s})()])];
+    return owners.sort((a,b)=>a.localeCompare(b)).map(ow=>{
+      const amt=inv[ow]||0;
+      let carry=0,carryOver=0,carryWait=0;const detail=[];
+      for(let i=1;i<=12;i++){
+        let py=iY,pm=iM-i;if(pm<=0){pm+=12;py--}
+        const age=monthAge(py,pm);if(age<1)continue;                 // まだ請求していない月は繰越に含めない
+        const pInv=calcMonthInv(extHorses,extras,py,pm);
+        if(!pInv[ow]||paidOf(paidFlags,py,pm,ow).paid)continue;
+        carry+=pInv[ow];detail.push({y:py,m:pm,amount:pInv[ow],overdue:age>=2});
+        if(age>=2)carryOver+=pInv[ow];else carryWait+=pInv[ow];
+      }
+      const p=paidOf(paidFlags,iY,iM,ow);
+      return{owner:ow,amount:amt,carry,carryOver,carryWait,carryDetail:detail.reverse(),paidFlag:p.paid,paidDate:p.date,stage:arStage(paidFlags,iY,iM,ow)};
     });
   },[extHorses,extras,iY,iM,paidFlags]);
+  /* 入金の記録（チェック＋入金日） */
+  const setPaidEntry=(y,m,owner,paid,date)=>{
+    setPaidFlags(prev=>{
+      const key=`${y}-${m}`;const n={...prev};n[key]={...(n[key]||{})};
+      if(!paid)delete n[key][owner];else n[key][owner]=date?{paid:true,date}:{paid:true,date:""};
+      return n;
+    });
+  };
 
   /* 決算ヘルパー */
   const fyMonths=useMemo(()=>{const ms=[];for(let i=0;i<12;i++){const m=((12+i-1)%12)+1;const y=i<1?fyYear:fyYear+(m<=11?1:0);ms.push({y:m===12?fyYear:fyYear+(m<=11?1:0),m})}return ms},[fyYear]);
@@ -1390,7 +1428,7 @@ function App({user}){
             return<div key={inv.owner} className="bg-white rounded-xl p-5" style={{border:borderColor}}>
             <div style={{display:"flex",justifyContent:"space-between"}}>
               <div style={{flex:1}}>
-                <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:12}}><span style={{fontSize:12,color:"#9ca3af",fontFamily:"monospace"}}>#{String(idx+1).padStart(3,"0")}</span><h3 style={{fontSize:16,fontWeight:"bold",margin:0}}>{inv.owner} 様</h3>{isPast?(isPaid?<span style={{background:"#d1fae5",color:"#065f46",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>入金済</span>:(overdue?<span style={{background:"#fef2f2",color:"#dc2626",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>未入金（売掛）</span>:<span style={{background:"#e0e7ff",color:"#3730a3",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>入金待ち</span>)):<span style={{background:"#dbeafe",color:"#1e40af",padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>当月請求</span>}</div>
+                <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:12}}><span style={{fontSize:12,color:"#9ca3af",fontFamily:"monospace"}}>#{String(idx+1).padStart(3,"0")}</span><h3 style={{fontSize:16,fontWeight:"bold",margin:0}}>{inv.owner} 様</h3>{(()=>{const s=arStage(paidFlags,iY,iM,inv.owner);return<span style={{background:s.bg,color:s.color,padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700}}>{s.label}{s.date?`（${s.date.slice(5).replace("-","/")}）`:""}</span>})()}</div>
                 <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:4}}>{inv.items.map((it,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:8,fontSize:13}}><Badge cat={it.cat}/><span>{it.cont?"〃":it.name}</span>{it.sub&&<span style={{color:"#6b7280",fontSize:11}}>{it.sub}</span>}{!it.isExtra&&<span style={{color:"#9ca3af"}}>({it.days}日 x ¥{fmt(it.price)})</span>}{it.taxIncluded?<><span style={{background:"#fef3c7",color:"#92400e",padding:"1px 6px",borderRadius:4,fontSize:10,fontWeight:600}}>税込</span><span style={{fontWeight:500,marginLeft:"auto"}}>¥{fmt(it.amount)}<span style={{fontSize:10,color:"#92400e",marginLeft:2}}>（税込）</span></span></>:<span style={{fontWeight:500,marginLeft:"auto"}}>¥{fmt(it.amount)}</span>}</div>)}</div>
                 {monthAdv.length>0&&<div style={{marginTop:10,background:"#ede9fe",border:"1px solid #c4b5fd",borderRadius:8,padding:10}}>
                   <p style={{fontSize:11,fontWeight:700,color:"#5b21b6",margin:"0 0 6px"}}>立替経費（{iM}月分）</p>
@@ -1420,38 +1458,94 @@ function App({user}){
             <select className="border rounded-lg px-3 py-2 text-sm" value={iY} onChange={e=>setIY(parseInt(e.target.value))}>{[2024,2025,2026,2027].map(y=><option key={y} value={y}>{y}年</option>)}</select>
             <select className="border rounded-lg px-3 py-2 text-sm" value={iM} onChange={e=>setIM(parseInt(e.target.value))}>{Array.from({length:12},(_,i)=><option key={i+1} value={i+1}>{i+1}月</option>)}</select>
           </div>
-          <div style={{display:"flex",gap:8}}>
+          <div style={{display:"flex",gap:8,alignItems:"center"}}>
+            <input type="date" value={arBulkDate} onChange={e=>setArBulkDate(e.target.value)} style={{border:"1px solid #d1d5db",borderRadius:8,padding:"7px 10px",fontSize:13}} title="一斉チェック時に入れる入金日"/>
             {(()=>{
               const allPaid=arData.length>0&&arData.every(d=>d.paidFlag);
               return<button style={{background:allPaid?"#f59e0b":"#059669",color:"#fff",padding:"8px 14px",borderRadius:8,fontSize:13,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>{
-                const key=`${iY}-${iM}`;const n={...paidFlags};if(!n[key])n[key]={};
-                if(allPaid){arData.forEach(d=>{n[key][d.owner]=false})}else{arData.forEach(d=>{n[key][d.owner]=true})}
-                setPaidFlags(n);
+                arData.forEach(d=>setPaidEntry(iY,iM,d.owner,!allPaid,allPaid?"":arBulkDate));
               }}>{allPaid?"一斉解除":"一斉入金チェック"}</button>
             })()}
           </div>
         </div>
+        {/* この表が何を表しているかの明示 */}
+        <div style={{background:"#f8fafc",border:"1px solid #cbd5e1",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:12,color:"#475569",lineHeight:1.8}}>
+          この表は <b>{iY}年{iM}月分の売上（預託料・立替経費）</b>を行にしたものです。入金額ではありません。<br/>
+          「繰越」はその馬主の<b>{iM}月より前の未入金の合計</b>で、内訳の月を下に表示します。入金日を入れると、どの請求がいつ回収できたかが残ります。
+        </div>
         <div className="bg-white rounded-xl" style={{border:"1px solid #e5e7eb",overflow:"auto"}}>
-          <table className="w-full"><thead style={{background:"#f9fafb",borderBottom:"1px solid #e5e7eb"}}><tr>{["馬主","預託料","立替経費","繰越","合計","入金"].map(h=><th key={h} style={{padding:"12px 16px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:h==="馬主"?"left":"right"}}>{h}</th>)}</tr></thead>
+          <table className="w-full"><thead style={{background:"#f9fafb",borderBottom:"1px solid #e5e7eb"}}><tr>
+            <th style={{padding:"12px 16px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"left"}}>馬主</th>
+            <th style={{padding:"12px 10px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"right"}}>預託料</th>
+            <th style={{padding:"12px 10px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"right"}}>立替経費</th>
+            <th style={{padding:"12px 10px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"right"}}>{iM}月分 計</th>
+            <th style={{padding:"12px 10px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"right"}}>繰越（未入金）</th>
+            <th style={{padding:"12px 10px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"right"}}>請求残高</th>
+            <th style={{padding:"12px 10px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"center"}}>{iM}月分の入金</th>
+          </tr></thead>
           <tbody>{arData.map(d=>{
             const ek=`${iY}-${iM}`;
             const mAdv=(extras[ek]||[]).filter(e=>e.owner===d.owner&&e.isAdvance);
             const advT=advBilled(mAdv); /* d.amount には立替経費が含まれている */
             const grandTotal=d.amount+d.carry;
             return<tr key={d.owner} style={{borderBottom:"1px solid #f3f4f6"}}>
-            <td style={{padding:"12px 16px",fontSize:14,fontWeight:500}}>{d.owner}</td>
-            <td style={{padding:"12px 16px",fontSize:14,textAlign:"right"}}>¥{fmt(d.amount-advT)}</td>
-            <td style={{padding:"12px 16px",fontSize:14,textAlign:"right",color:advT>0?"#4338ca":"#9ca3af"}}>{advT>0?`¥${fmt(advT)}`:"—"}</td>
-            <td style={{padding:"12px 16px",fontSize:14,textAlign:"right",color:d.carry>0?"#dc2626":"#9ca3af"}}>{d.carry>0?`¥${fmt(d.carry)}`:"—"}</td>
-            <td style={{padding:"12px 16px",fontSize:14,textAlign:"right",fontWeight:"bold"}}>¥{fmt(grandTotal)}</td>
-            <td style={{padding:"12px 16px",textAlign:"right"}}><input type="checkbox" className="chk" checked={d.paidFlag} onChange={e=>{const key=`${iY}-${iM}`;const n={...paidFlags};if(!n[key])n[key]={};n[key][d.owner]=e.target.checked;setPaidFlags(n)}}/></td>
-          </tr>})}</tbody></table>
+            <td style={{padding:"12px 16px",fontSize:14,fontWeight:500,verticalAlign:"top"}}>
+              {d.owner}
+              {d.amount===0&&<div style={{fontSize:10,color:"#9ca3af",marginTop:2}}>{iM}月の請求なし</div>}
+            </td>
+            <td style={{padding:"12px 10px",fontSize:14,textAlign:"right",verticalAlign:"top"}}>{d.amount>0?`¥${fmt(d.amount-advT)}`:"—"}</td>
+            <td style={{padding:"12px 10px",fontSize:14,textAlign:"right",color:advT>0?"#4338ca":"#9ca3af",verticalAlign:"top"}}>{advT>0?`¥${fmt(advT)}`:"—"}</td>
+            <td style={{padding:"12px 10px",fontSize:14,textAlign:"right",verticalAlign:"top"}}>{d.amount>0?`¥${fmt(d.amount)}`:"—"}</td>
+            <td style={{padding:"12px 10px",fontSize:14,textAlign:"right",verticalAlign:"top"}}>
+              {d.carry>0?<>
+                <div style={{fontWeight:600,color:d.carryOver>0?"#dc2626":"#4338ca"}}>¥{fmt(d.carry)}</div>
+                <div style={{fontSize:10,color:"#6b7280",marginTop:3,lineHeight:1.6}}>
+                  {d.carryDetail.map(c=><div key={`${c.y}-${c.m}`} style={{color:c.overdue?"#dc2626":"#4338ca"}}>{c.m}月 ¥{fmt(c.amount)}{c.overdue?"":"（待）"}</div>)}
+                </div>
+              </>:<span style={{color:"#9ca3af"}}>—</span>}
+            </td>
+            <td style={{padding:"12px 10px",fontSize:15,textAlign:"right",fontWeight:"bold",verticalAlign:"top"}}>¥{fmt(grandTotal)}</td>
+            <td style={{padding:"12px 10px",textAlign:"center",verticalAlign:"top"}}>
+              {d.amount>0?<div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
+                <input type="checkbox" className="chk" checked={d.paidFlag} onChange={e=>setPaidEntry(iY,iM,d.owner,e.target.checked,e.target.checked?arBulkDate:"")}/>
+                {d.paidFlag&&<input type="date" value={d.paidDate} onChange={e=>setPaidEntry(iY,iM,d.owner,true,e.target.value)} style={{border:"1px solid #d1d5db",borderRadius:6,padding:"3px 6px",fontSize:11}}/>}
+                {!d.paidFlag&&<span style={{background:d.stage.bg,color:d.stage.color,padding:"1px 8px",borderRadius:10,fontSize:10,fontWeight:700}}>{d.stage.label}</span>}
+              </div>:<span style={{color:"#d1d5db",fontSize:12}}>—</span>}
+            </td>
+          </tr>})}</tbody>
+          {arData.length>0&&<tfoot><tr style={{background:"#f9fafb",borderTop:"2px solid #e5e7eb"}}>
+            <td style={{padding:"12px 16px",fontSize:13,fontWeight:700}}>合計</td>
+            <td colSpan="2"></td>
+            <td style={{padding:"12px 10px",fontSize:14,textAlign:"right",fontWeight:700}}>¥{fmt(arData.reduce((s,d)=>s+d.amount,0))}</td>
+            <td style={{padding:"12px 10px",fontSize:14,textAlign:"right",fontWeight:700,color:"#dc2626"}}>¥{fmt(arData.reduce((s,d)=>s+d.carry,0))}</td>
+            <td style={{padding:"12px 10px",fontSize:15,textAlign:"right",fontWeight:700}}>¥{fmt(arData.reduce((s,d)=>s+d.amount+d.carry,0))}</td>
+            <td></td>
+          </tr></tfoot>}
+          </table>
           {arData.length===0&&<div style={{textAlign:"center",padding:"48px 0",color:"#9ca3af",fontSize:14}}>この月の請求データはありません</div>}
         </div>
+        {/* 未回収サマリー */}
+        {(()=>{
+          const over=arData.reduce((s,d)=>s+d.carryOver,0);
+          const wait=arData.reduce((s,d)=>s+d.carryWait,0);
+          if(over===0&&wait===0)return null;
+          const ovList=arData.filter(d=>d.carryOver>0);
+          return<div style={{marginTop:14,display:"flex",gap:12,flexWrap:"wrap"}}>
+            {over>0&&<div style={{background:"#fef2f2",border:"1px solid #fca5a5",borderRadius:10,padding:"10px 16px",minWidth:240}}>
+              <div style={{fontSize:11,color:"#991b1b",fontWeight:700,marginBottom:4}}>売掛（{iM}月から見て2か月以上前）</div>
+              <div style={{fontSize:18,fontWeight:700,color:"#dc2626"}}>¥{fmt(over)}</div>
+              <div style={{fontSize:11,color:"#991b1b",marginTop:4}}>{ovList.map(d=>`${d.owner} ¥${fmt(d.carryOver)}`).join("／")}</div>
+            </div>}
+            {wait>0&&<div style={{background:"#eef2ff",border:"1px solid #c7d2fe",borderRadius:10,padding:"10px 16px",minWidth:200}}>
+              <div style={{fontSize:11,color:"#3730a3",fontWeight:700,marginBottom:4}}>入金待ち（前月分）</div>
+              <div style={{fontSize:18,fontWeight:700,color:"#4338ca"}}>¥{fmt(wait)}</div>
+            </div>}
+          </div>;
+        })()}
         <div style={{marginTop:16,display:"flex",justifyContent:"flex-end"}}>
           <button style={{background:"#059669",color:"#fff",padding:"8px 16px",borderRadius:8,fontSize:13,fontWeight:600,border:"none",cursor:"pointer"}} onClick={()=>{
-            let csv="\uFEFF馬主,請求額,繰越,合計,入金\n";
-            arData.forEach(d=>{csv+=`${d.owner},${d.amount},${d.carry},${d.amount+d.carry},${d.paidFlag?"済":"未"}\n`});
+            let csv=`\uFEFF馬主,${iM}月分請求額,繰越(未入金),うち売掛,請求残高,入金,入金日,繰越内訳\n`;
+            arData.forEach(d=>{csv+=`${d.owner},${d.amount},${d.carry},${d.carryOver},${d.amount+d.carry},${d.paidFlag?"済":"未"},${d.paidDate||""},"${d.carryDetail.map(c=>`${c.y}/${c.m} ${c.amount}`).join(" / ")}"\n`});
             const blob=new Blob([csv],{type:"text/csv"});const url=URL.createObjectURL(blob);
             const a=document.createElement("a");a.href=url;a.download=`売掛_${iY}年${iM}月.csv`;a.click();URL.revokeObjectURL(url);
           }}>CSV出力</button>
@@ -1460,14 +1554,13 @@ function App({user}){
         {/* 売掛カレンダー（時系列6ヶ月） */}
         <div style={{marginTop:24}}>
           <h3 style={{fontSize:16,fontWeight:"bold",marginBottom:12}}>売掛カレンダー（時系列）</h3>
-          <p style={{fontSize:12,color:"#6b7280",marginBottom:12}}>請求月 → 入金状況を6ヶ月分まとめて確認できます</p>
+          <p style={{fontSize:12,color:"#6b7280",marginBottom:12}}>列は<b>売上の月（請求月）</b>です。請求書は翌月発行のため、当月はまだ「未請求」になります。</p>
           <div className="bg-white rounded-xl" style={{border:"1px solid #e5e7eb",overflow:"auto"}}>
             <table className="w-full" style={{borderCollapse:"collapse"}}><thead style={{background:"#f9fafb"}}><tr>
               <th style={{padding:"10px 12px",fontSize:11,fontWeight:600,color:"#6b7280",textAlign:"left",borderBottom:"1px solid #e5e7eb"}}>馬主</th>
               {(()=>{const cols=[];for(let i=5;i>=0;i--){let cm=iM-i,cy=iY;if(cm<=0){cm+=12;cy--}cols.push({y:cy,m:cm})}return cols.map(c=><th key={`${c.y}-${c.m}`} style={{padding:"10px 8px",fontSize:11,fontWeight:600,color:c.y===iY&&c.m===iM?"#2563eb":"#6b7280",textAlign:"center",borderBottom:"1px solid #e5e7eb",background:c.y===iY&&c.m===iM?"#eff6ff":"transparent",minWidth:90}}>{c.m}月<br/><span style={{fontSize:10,fontWeight:400}}>{c.y}</span></th>)})()}
             </tr></thead>
             <tbody>{(()=>{
-              const now=new Date();const curY=now.getFullYear();const curM=now.getMonth()+1;
               const cols=[];for(let i=5;i>=0;i--){let cm=iM-i,cy=iY;if(cm<=0){cm+=12;cy--}cols.push({y:cy,m:cm})}
               const allOwners=[...new Set(cols.flatMap(c=>{const inv=calcMonthInv(extHorses,extras,c.y,c.m);return Object.keys(inv)}))].sort();
               return allOwners.map(ow=><tr key={ow} style={{borderBottom:"1px solid #f3f4f6"}}>
@@ -1476,25 +1569,20 @@ function App({user}){
                   const inv=calcMonthInv(extHorses,extras,c.y,c.m);
                   const amt=inv[ow]||0;
                   if(amt===0)return<td key={`${c.y}-${c.m}`} style={{padding:"8px",textAlign:"center",color:"#d1d5db",fontSize:12}}>—</td>;
-                  const pk=`${c.y}-${c.m}`;
-                  const paid=!!(paidFlags[pk]&&paidFlags[pk][ow]);
-                  const isPastM=c.y<curY||(c.y===curY&&c.m<curM);
-                  let bg,color,label;
-                  if(paid){bg="#d1fae5";color="#065f46";label="入金済"}
-                  else if(!isPastM){bg="#dbeafe";color="#1e40af";label="請求中"}
-                  else if(!isOverdueYM(c.y,c.m)){bg="#e0e7ff";color="#3730a3";label="入金待ち"}
-                  else{bg="#fef2f2";color="#dc2626";label="未入金"}
+                  const s=arStage(paidFlags,c.y,c.m,ow);
                   return<td key={`${c.y}-${c.m}`} style={{padding:"6px 4px",textAlign:"center",background:c.y===iY&&c.m===iM?"#eff6ff":"transparent"}}>
                     <div style={{fontSize:12,fontWeight:600,marginBottom:2}}>¥{fmt(amt)}</div>
-                    <span style={{background:bg,color:color,padding:"1px 8px",borderRadius:10,fontSize:10,fontWeight:700}}>{label}</span>
+                    <span style={{background:s.bg,color:s.color,padding:"1px 8px",borderRadius:10,fontSize:10,fontWeight:700}}>{s.key==="overdue"?"未入金":s.label}</span>
+                    {s.date&&<div style={{fontSize:9,color:"#059669",marginTop:2}}>{s.date.slice(5).replace("-","/")}</div>}
                   </td>
                 })}
               </tr>)
             })()}</tbody></table>
           </div>
           <div style={{marginTop:12,display:"flex",gap:16,flexWrap:"wrap"}}>
-            <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}><span style={{display:"inline-block",width:12,height:12,borderRadius:6,background:"#dbeafe"}}></span>請求中（当月〜）</div>
-            <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}><span style={{display:"inline-block",width:12,height:12,borderRadius:6,background:"#d1fae5"}}></span>入金済</div>
+            <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}><span style={{display:"inline-block",width:12,height:12,borderRadius:6,background:"#f3f4f6",border:"1px solid #e5e7eb"}}></span>未請求（当月分・翌月発行）</div>
+            <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}><span style={{display:"inline-block",width:12,height:12,borderRadius:6,background:"#e0e7ff"}}></span>入金待ち（前月分）</div>
+            <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}><span style={{display:"inline-block",width:12,height:12,borderRadius:6,background:"#d1fae5"}}></span>入金済（下に入金日）</div>
             <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12}}><span style={{display:"inline-block",width:12,height:12,borderRadius:6,background:"#fef2f2"}}></span>未入金（売掛）</div>
           </div>
         </div>
