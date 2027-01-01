@@ -57,7 +57,7 @@ const INIT_HORSES=[];
 
 const INIT_ADDRESSES={};
 
-const CAT_P={"繁殖":5000,"一才":5000,"当歳":3000};
+const CAT_P={"繁殖":6000,"一才":6000,"当歳":3000}; /* 2027年1月改定後の標準単価（当歳＝離乳前は据え置き） */
 /* 馬齢計算（1月1日加齢） */
 function horseAge(birthDate){if(!birthDate)return null;const by=new Date(birthDate).getFullYear();const now=new Date();return now.getFullYear()-by}
 function horseAgeLabel(birthDate){const a=horseAge(birthDate);if(a===null)return"";if(a===0)return"当歳";return a+"歳"}
@@ -80,25 +80,38 @@ function numIn(v,fb){
 }
 /* 離乳日で日割単価を分割（離乳日当日までは離乳前単価、翌日から通常単価） */
 function segRange(y,m,fromD,toD){return `${m}/${fromD}〜${m}/${toD}`}
+/* 単価履歴：h.priceHist=[{until:"2026-12",price:5000}] は「その年月までは旧単価」を表す。
+   過去の請求・売掛・決算が改定後の単価で再計算されないようにするための仕組み */
+function ymIdxStr(s){const p=String(s).split("-");return Number(p[0])*12+Number(p[1])}
+function priceYM(h,y,m){
+  let p=Number(h.price)||0;
+  if(Array.isArray(h.priceHist)&&h.priceHist.length){
+    const cur=y*12+m;
+    const cands=h.priceHist.filter(e=>e&&e.until&&e.price&&cur<=ymIdxStr(e.until));
+    if(cands.length){cands.sort((a,b)=>ymIdxStr(a.until)-ymIdxStr(b.until));p=Number(cands[0].price)||p}
+  }
+  return p;
+}
 function weanSegs(h,y,m){
   const total=calcD(h.entry,h.exit,y,m);
   if(total<=0)return[];
   const dim=dimM(y,m);
+  const P=priceYM(h,y,m); /* その月に適用される通常単価 */
   /* 離乳日だけ入っていれば、離乳前単価はカテゴリ標準を自動適用 */
   let pre=Number(h.preWeanPrice||0);
-  if(h.weanDate&&!pre){const d=CAT_P[h.cat];if(d&&d<h.price)pre=d}
-  if(!h.weanDate||!pre||pre===h.price)return[{days:total,price:h.price,sub:""}];
+  if(h.weanDate&&!pre){const d=CAT_P[h.cat];if(d&&d<P)pre=d}
+  if(!h.weanDate||!pre||pre===P)return[{days:total,price:P,sub:""}];
   let preEnd=h.weanDate;
   if(h.exit&&pDate(h.exit)<pDate(h.weanDate))preEnd=h.exit;
   const pd=calcD(h.entry,preEnd,y,m);
   const post=total-pd;
-  if(pd<=0||post<=0)return[{days:total,price:pd>0?pre:h.price,sub:""}];
+  if(pd<=0||post<=0)return[{days:total,price:pd>0?pre:P,sub:""}];
   const wd=pDate(h.weanDate);
   const cut=(wd.getFullYear()===y&&wd.getMonth()+1===m)?wd.getDate():dim;
   const startD=Math.max(1,dim-total+1);
   const segs=[];
   segs.push({days:pd,price:pre,sub:segRange(y,m,startD,cut)});
-  segs.push({days:post,price:h.price,sub:segRange(y,m,cut+1,startD+total-1)});
+  segs.push({days:post,price:P,sub:segRange(y,m,cut+1,startD+total-1)});
   return segs;
 }
 function horseAmt(h,y,m){return weanSegs(h,y,m).reduce((s,g)=>s+g.days*g.price,0)}
@@ -312,7 +325,7 @@ function ExtraModal({owners,extras,onSave,onClose,year,month}){
 }
 
 /* ===== 請求書プレビュー ===== */
-function InvPreview({owner,items,year,month,onClose,note,onNoteChange,carry}){
+function InvPreview({owner,items,year,month,onClose,note,onNoteChange,carry,stamp}){
   const d=dimM(year,month);
   const taxExItems=items.filter(i=>!i.taxIncluded);
   const taxExSub=taxExItems.reduce((s,i)=>s+i.amount,0);
@@ -332,7 +345,7 @@ function InvPreview({owner,items,year,month,onClose,note,onNoteChange,carry}){
       <h2 style={{textAlign:"center",fontSize:20,fontWeight:"bold",margin:"0 0 10px"}}>請求書</h2>
       <div style={{display:"flex",justifyContent:"space-between",marginBottom:14}}>
         <div><p style={{fontSize:20,fontWeight:"bold",margin:"0 0 6px"}}>{owner} 様</p><p style={{fontSize:12,color:"#666",margin:"2px 0"}}>件名 : {year}年{month}月ご請求分</p><p style={{fontSize:12,color:"#666",margin:"2px 0 8px"}}>下記のとおりご請求申し上げます。</p><div style={{borderBottom:"2px solid black",paddingBottom:3,display:"inline-block"}}><span style={{fontWeight:"bold",marginRight:12,fontSize:14}}>ご請求金額</span><span style={{fontSize:22,fontWeight:"bold"}}>¥ {fmt(total)} -</span></div></div>
-        <div style={{textAlign:"right",fontSize:12}}><img src={LOGO_B64} alt="北洋牧場" style={{width:100,height:"auto",marginLeft:"auto",marginBottom:4}}/><p style={{fontWeight:"bold",fontSize:16,margin:"0 0 2px"}}>（有）北洋牧場</p><p style={{color:"#666",margin:"1px 0"}}>〒0560144</p><p style={{color:"#666",margin:"1px 0"}}>北海道日高郡新ひだか町静内田原569</p><p style={{color:"#666",margin:"1px 0"}}>TEL: 090-8709-7712</p><p style={{color:"#666",margin:"1px 0"}}>登録番号: T4430002061811</p></div>
+        <div style={{textAlign:"right",fontSize:12,position:"relative"}}><img src={LOGO_B64} alt="北洋牧場" style={{width:100,height:"auto",marginLeft:"auto",marginBottom:4}}/><p style={{fontWeight:"bold",fontSize:16,margin:"0 0 2px"}}>（有）北洋牧場</p><p style={{color:"#666",margin:"1px 0"}}>〒0560144</p><p style={{color:"#666",margin:"1px 0"}}>北海道日高郡新ひだか町静内田原569</p><p style={{color:"#666",margin:"1px 0"}}>TEL: 090-8709-7712</p><p style={{color:"#666",margin:"1px 0"}}>登録番号: T4430002061811</p>{stamp&&<img src={stamp} style={{position:"absolute",right:-4,top:40,width:62,height:62,opacity:.9}}/>}</div>
       </div>
       <table style={{width:"100%",borderCollapse:"collapse",marginBottom:6}}><thead><tr style={{background:"#2563eb",color:"white"}}><th style={{padding:"5px 8px",textAlign:"left",fontSize:12,fontWeight:500}}>馬名</th><th style={{padding:"5px 8px",textAlign:"right",fontSize:12,fontWeight:500,width:60}}>日数</th><th style={{padding:"5px 8px",textAlign:"right",fontSize:12,fontWeight:500,width:60}}>単価</th><th style={{padding:"5px 8px",textAlign:"right",fontSize:12,fontWeight:500,width:90}}>金額</th></tr></thead><tbody>
         {taxExItems.map((it,i)=><tr key={i} style={{borderBottom:"1px solid #e5e7eb"}}><td style={{padding:"4px 8px",fontSize:12}}>{it.cont?<span style={{color:"#9ca3af"}}>〃</span>:it.name}{it.sub&&<span style={{color:"#6b7280",fontSize:10,marginLeft:6}}>{it.sub}</span>}</td><td style={{padding:"4px 8px",fontSize:12,textAlign:"right"}}>{it.qty||""}</td><td style={{padding:"4px 8px",fontSize:12,textAlign:"right"}}>{it.unitPrice?fmt(it.unitPrice):""}</td><td style={{padding:"4px 8px",fontSize:12,textAlign:"right"}}>¥{fmt(it.amount)}</td></tr>)}
@@ -504,8 +517,8 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v5.1";
-const APP_BUILD="2026-12-31";
+const APP_VER="v5.2";
+const APP_BUILD="2027-01-01";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
   try{
@@ -586,7 +599,7 @@ function csvCell(v){const s=String(v==null?"":v);return /[",\n]/.test(s)?'"'+s.r
 function dlFile(name,text,type){const blob=new Blob([text],{type:type||"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 
 /* 請求書1枚分のHTML（一括印刷用・A4縦） */
-function invoiceHTML(d,y,m,note,logo){
+function invoiceHTML(d,y,m,note,logo,stamp){
   const rows=d.items.map(i=>`<tr><td style="padding:4px 8px;border-bottom:1px solid #ddd">${i.cont?"<span style=\"color:#9ca3af\">〃</span>":i.name}${i.sub?`<span style="color:#6b7280;font-size:10px;margin-left:6px">${i.sub}</span>`:""}</td><td style="padding:4px 8px;text-align:right;border-bottom:1px solid #ddd">${i.qty}</td><td style="padding:4px 8px;text-align:right;border-bottom:1px solid #ddd">${i.unitPrice?"¥"+fmt(i.unitPrice):""}</td><td style="padding:4px 8px;text-align:right;border-bottom:1px solid #ddd">¥${fmt(i.amount)}</td></tr>`).join("");
   const carryRow=d.carry>0?`<tr><td colspan="3" style="padding:4px 8px;text-align:right">前月繰越</td><td style="padding:4px 8px;text-align:right">¥${fmt(d.carry)}</td></tr>`:"";
   return `<div class="pg">
@@ -597,12 +610,13 @@ function invoiceHTML(d,y,m,note,logo){
       <p style="font-size:11px;color:#666;margin:2px 0">件名 : ${y}年${m}月ご請求分</p>
       <p style="font-size:11px;color:#666;margin:2px 0 8px">下記のとおりご請求申し上げます。</p>
       <div style="border-bottom:2px solid #000;padding-bottom:3px;display:inline-block"><span style="font-weight:bold;margin-right:12px;font-size:13px">ご請求金額</span><span style="font-size:21px;font-weight:bold">¥ ${fmt(d.total+d.carry)} -</span></div></div>
-    <div style="text-align:right;font-size:11px"><img src="${logo}" style="width:100px;margin-left:auto;margin-bottom:4px"/>
+    <div style="text-align:right;font-size:11px;position:relative"><img src="${logo}" style="width:100px;margin-left:auto;margin-bottom:4px"/>
       <p style="font-weight:bold;font-size:15px;margin:0 0 2px">（有）北洋牧場</p>
       <p style="color:#666;margin:1px 0">〒0560144</p>
       <p style="color:#666;margin:1px 0">北海道日高郡新ひだか町静内田原569</p>
       <p style="color:#666;margin:1px 0">TEL: 090-8709-7712</p>
-      <p style="color:#666;margin:1px 0">登録番号: T4430002061811</p></div>
+      <p style="color:#666;margin:1px 0">登録番号: T4430002061811</p>
+      ${stamp?`<img src="${stamp}" style="position:absolute;right:-4px;top:36px;width:58px;height:58px;opacity:.9"/>`:""}</div>
   </div>
   <table style="width:100%;border-collapse:collapse;margin-bottom:6px;font-size:11px">
     <thead><tr style="background:#2563eb;color:#fff"><th style="padding:5px 8px;text-align:left">馬名</th><th style="padding:5px 8px;text-align:right;width:60px">日数</th><th style="padding:5px 8px;text-align:right;width:70px">単価</th><th style="padding:5px 8px;text-align:right;width:90px">金額</th></tr></thead>
@@ -655,12 +669,21 @@ function StorageBanner(){
 
 /* 保存済みデータの補完：離乳日があるのに離乳前単価が未設定の馬に、カテゴリ標準単価を自動設定 */
 function migrateHorses(hs){
-  return hs.map(h=>{
-    if(h.weanDate&&!(Number(h.preWeanPrice)>0)){
-      const def=CAT_P[h.cat]||3000;
-      if(def<Number(h.price))return{...h,preWeanPrice:def};
+  return (hs||[]).map(h=>{
+    let n=h;
+    if(n.weanDate&&!(Number(n.preWeanPrice)>0)){
+      const def=CAT_P[n.cat]||3000;
+      if(def<Number(n.price))n={...n,preWeanPrice:def};
     }
-    return h;
+    /* 2027年1月 預託料改定：2026年以前から在厩の旧単価5,000円の馬は、
+       「2026-12までは5,000円」の履歴を付けたうえで単価を6,000円へ。
+       2027年以降に登録した馬（特別な単価の可能性）には触らない */
+    if(Number(n.price)===5000
+       &&(!n.entry||pDate(n.entry)<new Date(2027,0,1))
+       &&!(Array.isArray(n.priceHist)&&n.priceHist.some(e=>e&&e.until==="2026-12"))){
+      n={...n,price:6000,priceHist:[...(n.priceHist||[]),{until:"2026-12",price:5000}]};
+    }
+    return n;
   });
 }
 
@@ -673,7 +696,7 @@ try{
   fbAuth=firebase.auth();fbDb=firebase.firestore();
   fbDb.enablePersistence({synchronizeTabs:true}).catch(function(e){console.warn("persistence",e&&e.code)});
 }catch(e){FB_ERR=e.message||String(e);fbAuth=null;fbDb=null}
-const SYNC_KEYS=["horses","addrs","paidFlags","invNotes","selfCosts","selfSales","advCosts","insurances"];
+const SYNC_KEYS=["horses","addrs","paidFlags","invNotes","selfCosts","selfSales","advCosts","insurances","stamp"];
 const COL_DATA="farm_data",COL_EXT="farm_extras",COL_RCPT="farm_receipts",COL_BK="farm_backups";
 const MAX_DOC=900000;
 function devLabel(){const u=navigator.userAgent;return /iPad|iPhone/.test(u)||(/Macintosh/.test(u)&&navigator.maxTouchPoints>1)?"iPad":/Mac/.test(u)?"Mac":"PC"}
@@ -836,7 +859,7 @@ function useFarmSync(state,setters,user){
     const r=R.current;if(!fbDb||!user||st.phase!=="synced")return;
     if(r.timer)clearTimeout(r.timer);
     r.timer=setTimeout(flush,800);
-  },[st.phase,state.horses,state.addrs,state.extras,state.paidFlags,state.invNotes,state.selfCosts,state.selfSales,state.advCosts,state.insurances]);
+  },[st.phase,state.horses,state.addrs,state.extras,state.paidFlags,state.invNotes,state.selfCosts,state.selfSales,state.advCosts,state.insurances,state.stamp]);
 
   /* 1日1回の自動バックアップ（写真を除く・7世代） */
   useEffect(()=>{
@@ -1016,17 +1039,18 @@ function App({user}){
   const[ssModal,setSsModal]=useState(null); // horseId for sale modal
   const[acModal,setAcModal]=useState(null); // horseId for advance cost modal
   const[bkList,setBkList]=useState(null);
+  const[stamp,setStamp]=useState(saved?.stamp||""); /* 社判（印影）data URL・Firestore同期 */
   const sync=useFarmSync(
-    {horses,addrs,extras,paidFlags,invNotes,selfCosts,selfSales,advCosts,insurances},
-    {horses:setH,addrs:setAddrs,extras:setExtras,paidFlags:setPaidFlags,invNotes:setInvNotes,selfCosts:setSelfCosts,selfSales:setSelfSales,advCosts:setAdvCosts,insurances:setInsurances},
+    {horses,addrs,extras,paidFlags,invNotes,selfCosts,selfSales,advCosts,insurances,stamp},
+    {horses:(v)=>setH(migrateHorses(v)),addrs:setAddrs,extras:setExtras,paidFlags:setPaidFlags,invNotes:setInvNotes,selfCosts:setSelfCosts,selfSales:setSelfSales,advCosts:setAdvCosts,insurances:setInsurances,stamp:setStamp},
     user);
 
   /* 自動保存（この端末のキャッシュ。クラウドへの送信は useFarmSync が担当） */
   useEffect(()=>{
-    const data={horses,addrs,extras,paidFlags,invNotes,selfCosts,selfSales,advCosts,insurances};
+    const data={horses,addrs,extras,paidFlags,invNotes,selfCosts,selfSales,advCosts,insurances,stamp};
     const ok=saveLS(data);
     setSaveErr(ok?null:LS_LAST_ERR);
-  },[horses,addrs,extras,paidFlags,invNotes,selfCosts,selfSales,advCosts,insurances]);
+  },[horses,addrs,extras,paidFlags,invNotes,selfCosts,selfSales,advCosts,insurances,stamp]);
 
   const owners=useMemo(()=>[...new Set(horses.map(h=>h.owner))].sort(),[horses]);
   const nid=useMemo(()=>Math.max(0,...horses.map(h=>h.id))+1,[horses]);
@@ -1409,6 +1433,22 @@ function App({user}){
             <select className="border rounded-lg px-3 py-2 text-sm" value={iY} onChange={e=>setIY(parseInt(e.target.value))}>{[2024,2025,2026,2027].map(y=><option key={y} value={y}>{y}年</option>)}</select>
             <select className="border rounded-lg px-3 py-2 text-sm" value={iM} onChange={e=>setIM(parseInt(e.target.value))}>{Array.from({length:12},(_,i)=><option key={i+1} value={i+1}>{i+1}月</option>)}</select>
             <button style={{background:"#f59e0b",color:"#fff",padding:"8px 14px",borderRadius:8,fontSize:13,fontWeight:600,border:"none",cursor:"pointer",position:"relative"}} onClick={()=>setExtraModal(true)}>+ 追加請求{extraCount>0&&<span style={{position:"absolute",top:-6,right:-6,background:"#dc2626",color:"#fff",borderRadius:"50%",width:18,height:18,fontSize:10,display:"flex",alignItems:"center",justifyContent:"center"}}>{extraCount}</span>}</button>
+            {/* 社判（印影）設定：請求書の発行者欄に印刷される。データは同期され公開ファイルには含まれない */}
+            <label style={{display:"flex",alignItems:"center",gap:6,fontSize:12,color:"#374151",border:"1px solid #d1d5db",borderRadius:8,padding:"6px 10px",cursor:"pointer",background:"#fff"}}>
+              {stamp?<img src={stamp} style={{width:26,height:26}}/>:<span style={{color:"#9ca3af"}}>印</span>}
+              {stamp?"社判を変更":"社判を設定"}
+              <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
+                const file=e.target.files&&e.target.files[0];if(!file)return;
+                const rd=new FileReader();
+                rd.onload=()=>{
+                  const url=String(rd.result||"");
+                  if(url.length>850000){alert("画像が大きすぎます。透過PNGなど小さめの画像にしてください。");return}
+                  setStamp(url);
+                };
+                rd.readAsDataURL(file);e.target.value="";
+              }}/>
+            </label>
+            {stamp&&<button style={{fontSize:11,color:"#9ca3af",background:"none",border:"none",cursor:"pointer"}} onClick={()=>{if(confirm("社判の登録を削除しますか？（請求書に印影が出なくなります）"))setStamp("")}}>削除</button>}
           </div>
           <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
             {(()=>{const now=new Date();const curY=now.getFullYear();const curM=now.getMonth()+1;const isPastMonth=iY<curY||(iY===curY&&iM<curM);if(!isPastMonth||!isOverdueYM(iY,iM))return null;const unpaidCount=invoiceData.filter(inv=>!(paidFlags[`${iY}-${iM}`]&&paidFlags[`${iY}-${iM}`][inv.owner])).length;const unpaidTotal=invoiceData.filter(inv=>!(paidFlags[`${iY}-${iM}`]&&paidFlags[`${iY}-${iM}`][inv.owner])).reduce((s,inv)=>s+inv.total,0);return unpaidCount>0?<div style={{background:"#fef2f2",border:"1px solid #fca5a5",borderRadius:8,padding:"8px 16px"}}><span style={{fontSize:14,color:"#dc2626",fontWeight:600}}>未入金：{unpaidCount}件 ¥{fmt(unpaidTotal)}</span></div>:null})()}
@@ -2103,7 +2143,7 @@ function App({user}){
             <p style={{fontSize:12,color:"#6b7280",margin:"0 0 12px"}}>月を選んで印刷できます。印刷画面で「PDFとして保存」を選ぶとPDFになります。</p>
             <button style={{background:"#b45309",color:"#fff",padding:"9px 16px",borderRadius:8,fontSize:13,fontWeight:600,border:"none",cursor:"pointer",marginBottom:12}} onClick={()=>{
               const pages=[];
-              perMonth.forEach(p=>p.inv.forEach(d=>pages.push(invoiceHTML(d,p.y,p.m,(invNotes[`${p.y}-${p.m}-${d.owner}`]||""),LOGO_B64))));
+              perMonth.forEach(p=>p.inv.forEach(d=>pages.push(invoiceHTML(d,p.y,p.m,(invNotes[`${p.y}-${p.m}-${d.owner}`]||""),LOGO_B64,stamp))));
               if(!pages.length){alert("この期間に請求データがありません。");return}
               printBulk(pages,`請求書控え_${label}`);
             }}>期間全体をまとめて印刷（{perMonth.reduce((s,p)=>s+p.inv.length,0)}枚）</button>
@@ -2111,7 +2151,7 @@ function App({user}){
               {perMonth.map((p,i)=>{
                 const n=p.inv.length;
                 return<button key={i} disabled={n===0} onClick={()=>{
-                  const pages=p.inv.map(d=>invoiceHTML(d,p.y,p.m,(invNotes[`${p.y}-${p.m}-${d.owner}`]||""),LOGO_B64));
+                  const pages=p.inv.map(d=>invoiceHTML(d,p.y,p.m,(invNotes[`${p.y}-${p.m}-${d.owner}`]||""),LOGO_B64,stamp));
                   printBulk(pages,`請求書控え_${p.y}年${p.m}月`);
                 }} style={{padding:"8px 6px",borderRadius:8,fontSize:12,border:"1px solid "+(n?"#d1d5db":"#f3f4f6"),background:n?"#fff":"#fafafa",color:n?"#374151":"#d1d5db",cursor:n?"pointer":"default",textAlign:"center",lineHeight:1.5}}>
                   <div style={{fontWeight:600}}>{p.y}年{p.m}月</div>
@@ -2307,7 +2347,7 @@ function App({user}){
 
     {modal&&<HorseModal horse={modal==="new"?null:modal} owners={owners} onSave={save} onClose={()=>setModal(null)}/>}
     {extraModal&&<ExtraModal owners={owners} extras={extras} onSave={setExtras} onClose={()=>setExtraModal(false)} year={iY} month={iM}/>}
-    {invPrev&&<InvPreview owner={invPrev.owner} items={invPrev.items} year={iY} month={iM} carry={invPrev.carry||0} onClose={()=>setInvPrev(null)} note={invNotes[`${iY}-${iM}-${invPrev.owner}`]||""} onNoteChange={v=>{const k=`${iY}-${iM}-${invPrev.owner}`;setInvNotes(p=>({...p,[k]:v}))}}/>}
+    {invPrev&&<InvPreview owner={invPrev.owner} items={invPrev.items} year={iY} month={iM} carry={invPrev.carry||0} stamp={stamp} onClose={()=>setInvPrev(null)} note={invNotes[`${iY}-${iM}-${invPrev.owner}`]||""} onNoteChange={v=>{const k=`${iY}-${iM}-${invPrev.owner}`;setInvNotes(p=>({...p,[k]:v}))}}/>}
     {envPrev&&<EnvelopePreview addr={envPrev} onClose={()=>setEnvPrev(null)}/>}
     {scModal&&(()=>{const h=horses.find(x=>x.id===scModal);return h?<CostModal horseId={h.id} horseName={h.name} onSave={(hid,cost)=>{const n={...selfCosts};if(!n[hid])n[hid]=[];n[hid]=[...n[hid],cost];setSelfCosts(n)}} onClose={()=>setScModal(null)}/>:null})()}
     {ssModal&&(()=>{const h=horses.find(x=>x.id===ssModal);return h?<SaleModal horseId={h.id} horseName={h.name} share={h.isShared?h:null} curExit={h.exit||""} existing={selfSales[h.id]||null} onSave={(hid,sale)=>{const n={...selfSales};if(sale){n[hid]=sale}else{delete n[hid]}setSelfSales(n);setH(hs=>hs.map(x=>x.id===hid?{...x,exit:sale?(sale.exit||x.exit||""):x.exit}:x))}} onClose={()=>setSsModal(null)}/>:null})()}
