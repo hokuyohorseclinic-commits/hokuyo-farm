@@ -345,7 +345,7 @@ function InvPreview({owner,items,year,month,onClose,note,onNoteChange,carry,stam
       <h2 style={{textAlign:"center",fontSize:20,fontWeight:"bold",margin:"0 0 10px"}}>請求書</h2>
       <div style={{display:"flex",justifyContent:"space-between",marginBottom:14}}>
         <div><p style={{fontSize:20,fontWeight:"bold",margin:"0 0 6px"}}>{owner} 様</p><p style={{fontSize:12,color:"#666",margin:"2px 0"}}>件名 : {year}年{month}月ご請求分</p><p style={{fontSize:12,color:"#666",margin:"2px 0 8px"}}>下記のとおりご請求申し上げます。</p><div style={{borderBottom:"2px solid black",paddingBottom:3,display:"inline-block"}}><span style={{fontWeight:"bold",marginRight:12,fontSize:14}}>ご請求金額</span><span style={{fontSize:22,fontWeight:"bold"}}>¥ {fmt(total)} -</span></div></div>
-        <div style={{textAlign:"right",fontSize:12,position:"relative"}}><img src={LOGO_B64} alt="北洋牧場" style={{width:100,height:"auto",marginLeft:"auto",marginBottom:4}}/><p style={{fontWeight:"bold",fontSize:16,margin:"0 0 2px"}}>（有）北洋牧場</p><p style={{color:"#666",margin:"1px 0"}}>〒0560144</p><p style={{color:"#666",margin:"1px 0"}}>北海道日高郡新ひだか町静内田原569</p><p style={{color:"#666",margin:"1px 0"}}>TEL: 090-8709-7712</p><p style={{color:"#666",margin:"1px 0"}}>登録番号: T4430002061811</p>{stamp&&<img src={stamp} style={{position:"absolute",right:-4,top:40,width:62,height:62,opacity:.9}}/>}</div>
+        <div style={{display:"flex",justifyContent:"flex-end",alignItems:"flex-start",gap:8,fontSize:12}}><div style={{textAlign:"right"}}><p style={{fontWeight:"bold",fontSize:16,margin:"0 0 2px"}}>（有）北洋牧場</p><p style={{color:"#666",margin:"1px 0"}}>〒0560144</p><p style={{color:"#666",margin:"1px 0"}}>北海道日高郡新ひだか町静内田原569</p><p style={{color:"#666",margin:"1px 0"}}>TEL: 090-8709-7712</p><p style={{color:"#666",margin:"1px 0"}}>登録番号: T4430002061811</p></div><div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:4}}><img src={LOGO_B64} alt="北洋牧場" style={{width:88,height:"auto"}}/>{stamp&&<img src={stamp} style={{width:60,height:60}}/>}</div></div>
       </div>
       <table style={{width:"100%",borderCollapse:"collapse",marginBottom:6}}><thead><tr style={{background:"#2563eb",color:"white"}}><th style={{padding:"5px 8px",textAlign:"left",fontSize:12,fontWeight:500}}>馬名</th><th style={{padding:"5px 8px",textAlign:"right",fontSize:12,fontWeight:500,width:60}}>日数</th><th style={{padding:"5px 8px",textAlign:"right",fontSize:12,fontWeight:500,width:60}}>単価</th><th style={{padding:"5px 8px",textAlign:"right",fontSize:12,fontWeight:500,width:90}}>金額</th></tr></thead><tbody>
         {taxExItems.map((it,i)=><tr key={i} style={{borderBottom:"1px solid #e5e7eb"}}><td style={{padding:"4px 8px",fontSize:12}}>{it.cont?<span style={{color:"#9ca3af"}}>〃</span>:it.name}{it.sub&&<span style={{color:"#6b7280",fontSize:10,marginLeft:6}}>{it.sub}</span>}</td><td style={{padding:"4px 8px",fontSize:12,textAlign:"right"}}>{it.qty||""}</td><td style={{padding:"4px 8px",fontSize:12,textAlign:"right"}}>{it.unitPrice?fmt(it.unitPrice):""}</td><td style={{padding:"4px 8px",fontSize:12,textAlign:"right"}}>¥{fmt(it.amount)}</td></tr>)}
@@ -517,7 +517,7 @@ function SaleModal({horseId,horseName,existing,onSave,onClose,share,curExit}){
 /* ===== localStorage ===== */
 const LS_KEY="hokuyo_0714s";
 const HOME_KEY="hokuyo_home";
-const APP_VER="v5.2";
+const APP_VER="v5.3";
 const APP_BUILD="2027-01-01";
 /* 現在地（このファイル／URLの場所）を人が読める形で返す */
 function curPlace(){
@@ -610,13 +610,18 @@ function invoiceHTML(d,y,m,note,logo,stamp){
       <p style="font-size:11px;color:#666;margin:2px 0">件名 : ${y}年${m}月ご請求分</p>
       <p style="font-size:11px;color:#666;margin:2px 0 8px">下記のとおりご請求申し上げます。</p>
       <div style="border-bottom:2px solid #000;padding-bottom:3px;display:inline-block"><span style="font-weight:bold;margin-right:12px;font-size:13px">ご請求金額</span><span style="font-size:21px;font-weight:bold">¥ ${fmt(d.total+d.carry)} -</span></div></div>
-    <div style="text-align:right;font-size:11px;position:relative"><img src="${logo}" style="width:100px;margin-left:auto;margin-bottom:4px"/>
+    <div style="display:flex;justify-content:flex-end;align-items:flex-start;gap:8px;font-size:11px">
+      <div style="text-align:right">
       <p style="font-weight:bold;font-size:15px;margin:0 0 2px">（有）北洋牧場</p>
       <p style="color:#666;margin:1px 0">〒0560144</p>
       <p style="color:#666;margin:1px 0">北海道日高郡新ひだか町静内田原569</p>
       <p style="color:#666;margin:1px 0">TEL: 090-8709-7712</p>
       <p style="color:#666;margin:1px 0">登録番号: T4430002061811</p>
-      ${stamp?`<img src="${stamp}" style="position:absolute;right:-4px;top:36px;width:58px;height:58px;opacity:.9"/>`:""}</div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+      <img src="${logo}" style="width:88px"/>
+      ${stamp?`<img src="${stamp}" style="width:60px;height:60px"/>`:""}
+      </div></div>
   </div>
   <table style="width:100%;border-collapse:collapse;margin-bottom:6px;font-size:11px">
     <thead><tr style="background:#2563eb;color:#fff"><th style="padding:5px 8px;text-align:left">馬名</th><th style="padding:5px 8px;text-align:right;width:60px">日数</th><th style="padding:5px 8px;text-align:right;width:70px">単価</th><th style="padding:5px 8px;text-align:right;width:90px">金額</th></tr></thead>
@@ -1019,6 +1024,7 @@ function App({user}){
   const[iY,setIY]=useState(()=>new Date().getFullYear());
   const[iM,setIM]=useState(()=>new Date().getMonth()+1);
   const[delC,setDelC]=useState(null);
+  const[hv,setHv]=useState("active");
   const[editAddr,setEditAddr]=useState(null);
   const[addrForm,setAddrForm]=useState({zip:"",address1:"",address2:""});
   const[fyYear,setFyYear]=useState(()=>{const n=new Date();return n.getMonth()>=11?n.getFullYear():n.getFullYear()-1});
@@ -1343,8 +1349,15 @@ function App({user}){
             }}>取り込む</button>
           </div>
         </div>}
+        {/* 在厩／退厩 切り替えタブ */}
+        <div style={{display:"flex",gap:0,marginBottom:14,borderBottom:"2px solid #e5e7eb"}}>
+          {[["active","在厩馬"],["exited","退厩馬"]].map(([k,l])=>{
+            const n=k==="active"?filteredActive.length:filteredExited.length;
+            const on=hv===k;
+            return<button key={k} onClick={()=>setHv(k)} style={{padding:"8px 20px",fontSize:14,fontWeight:on?700:500,color:on?(k==="exited"?"#dc2626":"#2563eb"):"#6b7280",background:on?(k==="exited"?"#fef2f2":"#eff6ff"):"transparent",border:"none",borderBottom:on?`2px solid ${k==="exited"?"#dc2626":"#2563eb"}`:"2px solid transparent",marginBottom:-2,borderRadius:"8px 8px 0 0",cursor:"pointer"}}>{l} <span style={{fontSize:12,fontWeight:400}}>({n}頭)</span></button>})}
+        </div>
         {/* 在厩馬を3区分で表示 */}
-        {(()=>{
+        {hv==="active"&&(()=>{
           const extActive=filteredActive.filter(h=>!h.selfOwned&&!h.isShared);
           const selfActive=filteredActive.filter(h=>h.selfOwned);
           const sharedActive=filteredActive.filter(h=>h.isShared);
@@ -1384,8 +1397,8 @@ function App({user}){
           </>})()}
 
         {/* 退厩馬一覧 */}
-        {filteredExited.length>0&&<>
-        <h3 style={{fontSize:14,fontWeight:"bold",marginBottom:8,color:"#dc2626"}}>退厩馬一覧 <span style={{fontSize:12,fontWeight:400,color:"#6b7280"}}>({filteredExited.length}頭)</span></h3>
+        {hv==="exited"&&<>
+        {filteredExited.length===0&&<div style={{textAlign:"center",padding:"32px 0",color:"#9ca3af",fontSize:13}}>退厩馬がありません（馬の編集で退厩日を入れるとここに移ります）</div>}
         <div style={{display:"flex",flexDirection:"column",gap:12}}>
           {filteredExited.map(h=>{
             const age=horseAgeLabel(h.birthDate);
